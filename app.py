@@ -2817,17 +2817,69 @@ with tab_travi:
     
     st.markdown("---")
     st.markdown("### 📥 3. Carichi Uniformemente Distribuiti (q)")
-    usa_xlam = st.checkbox("Importa reazione di appoggio dal modulo Solai XLAM", value=False, key="usa_xlam_ui")
-    q_xlam_lineare = 0.0
+    usa_xlam = st.checkbox("Importa reazioni dai Solai XLAM calcolati", value=False, key="usa_xlam_ui")
+    carichi_distribuiti_tr = []
+
     if usa_xlam:
-        if 'xlam_ultimi' in st.session_state:
-            q_xlam_lineare = st.session_state['xlam_ultimi'].get('reazione_appoggio', 0.0)
-            st.success(f"✅ Reazione di appoggio (SLU) importata dal solaio XLAM: **{q_xlam_lineare:.2f} kN/m**")
+        lista_solai_disp = st.session_state.get('xlam_storico', [])
+        if not lista_solai_disp and 'xlam_ultimi' in st.session_state:
+            lista_solai_disp = [st.session_state['xlam_ultimi']]
+
+        if lista_solai_disp:
+            mappa_solai = {
+                f"{s.get('nome_solaio', f'Solaio L={s[\"luce\"]}m')} → R = {s['reazione_appoggio']:.2f} kN/m": s
+                for s in lista_solai_disp
+            }
+            opzioni_nomi = list(mappa_solai.keys())
+            solai_selezionati = st.multiselect(
+                "Seleziona uno o più solai XLAM che appoggiano su questa trave:",
+                options=opzioni_nomi,
+                default=opzioni_nomi,
+                key="xlam_tr_sel"
+            )
+
+            if solai_selezionati:
+                st.caption("Per ciascun solaio specifica se appoggia su **1 o 2 lati** della trave (es. trave interna tra due campate) e il tratto **[Da x, A x]** lungo l'asse della trave:")
+                for idx_s, label_s in enumerate(solai_selezionati):
+                    s_obj = mappa_solai[label_s]
+                    r_unit = float(s_obj['reazione_appoggio'])
+                    c_s1, c_s2, c_s3, c_s4 = st.columns([3, 1, 1, 1])
+                    with c_s1:
+                        st.markdown(f"**{s_obj.get('nome_solaio', 'Solaio XLAM')}**  \nReazione unitaria: `{r_unit:.2f} kN/m`")
+                    with c_s2:
+                        n_lati = st.number_input("N° lati", min_value=1, max_value=2, value=1, step=1, key=f"xlam_lati_{idx_s}")
+                    with c_s3:
+                        x_da = st.number_input("Da x [m]", min_value=0.0, max_value=float(L_totale_trave), value=0.0, step=0.1, format="%.2f", key=f"xlam_x0_{idx_s}")
+                    with c_s4:
+                        x_a = st.number_input("A x [m]", min_value=0.0, max_value=float(L_totale_trave), value=float(L_totale_trave), step=0.1, format="%.2f", key=f"xlam_x1_{idx_s}")
+
+                    if x_a > x_da:
+                        carichi_distribuiti_tr.append({
+                            "descrizione": f"{s_obj.get('nome_solaio', 'XLAM')} (x{n_lati})",
+                            "q": r_unit * n_lati,
+                            "x_start": x_da,
+                            "x_end": x_a
+                        })
+                    else:
+                        st.warning(f"⚠️ Per '{s_obj.get('nome_solaio', 'Solaio')}', 'A x' deve essere maggiore di 'Da x'.")
         else:
             st.warning("⚠️ Nessun solaio XLAM calcolato precedentemente. (Esegui prima il calcolo nella scheda XLAM).")
             
-    q_distr_man = st.number_input("Aggiungi carico distribuito SLU manuale q (kN/m)", min_value=0.0, value=0.0, step=0.5, key="q_distr_man")
-    q_tot_distr = q_xlam_lineare + q_distr_man
+    q_distr_man = st.number_input("Aggiungi carico distribuito SLU manuale su tutta la trave q_man (kN/m)", min_value=0.0, value=0.0, step=0.5, key="q_distr_man")
+    if q_distr_man > 0.0:
+        carichi_distribuiti_tr.append({
+            "descrizione": "Carico distribuito manuale",
+            "q": float(q_distr_man),
+            "x_start": 0.0,
+            "x_end": float(L_totale_trave)
+        })
+
+    if carichi_distribuiti_tr:
+        riepilogo_q = " | ".join(
+            f"{c['descrizione']}: **{c['q']:.2f} kN/m** [{c['x_start']:.2f}→{c['x_end']:.2f}m]"
+            for c in carichi_distribuiti_tr
+        )
+        st.success(f"📊 **Carichi distribuiti attivi sulla trave:** {riepilogo_q}")
     
     st.markdown("---")
     st.markdown("### 🎯 4. Carichi Concentrati (F)")
@@ -2858,11 +2910,11 @@ with tab_travi:
         st.button("🔄 Reset Modulo", use_container_width=True, key="reset_travi_btn", on_click=azzera_dati, args=("travi",))
 
     if btn_calc_travi:
-        if q_tot_distr <= 0 and f_tot_conc <= 0:
+        if len(carichi_distribuiti_tr) == 0 and f_tot_conc <= 0:
             st.warning("⚠️ Inserisci almeno un carico distribuito o concentrato superiore a zero.")
         else:
             ris_tr = calcola_trave_continua_sbalzi(
-                luci_campate_tr, sbalzo_sx_tr, sbalzo_dx_tr, q_tot_distr, f_tot_conc, pos_f_conc
+                luci_campate_tr, sbalzo_sx_tr, sbalzo_dx_tr, carichi_distribuiti_tr, f_tot_conc, pos_f_conc
             )
             M_pos = ris_tr["M_pos_max"]
             M_neg = ris_tr["M_neg_min"]
