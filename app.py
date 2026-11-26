@@ -1715,6 +1715,253 @@ def genera_dxf_edificio(dati, distinta):
     os.remove(tmp_path)
     return dxf_bytes
 
+import plotly.graph_objects as go
+
+def _risolvi_sistema_lineare(A, b):
+    n = len(b)
+    M = [row[:] + [b[i]] for i, row in enumerate(A)]
+    for k in range(n):
+        max_row = max(range(k, n), key=lambda i: abs(M[i][k]))
+        M[k], M[max_row] = M[max_row], M[k]
+        if abs(M[k][k]) < 1e-12:
+            continue
+        for i in range(k + 1, n):
+            fatt = M[i][k] / M[k][k]
+            for j in range(k, n + 1):
+                M[i][j] -= fatt * M[k][j]
+    x = [0.0] * n
+    for i in range(n - 1, -1, -1):
+        if abs(M[i][i]) < 1e-12:
+            x[i] = 0.0
+        else:
+            somma = sum(M[i][j] * x[j] for j in range(i + 1, n))
+            x[i] = (M[i][n] - somma) / M[i][i]
+    return x
+
+def calcola_trave_continua_sbalzi(luci_campate, sbalzo_sx, sbalzo_dx, q_edu, f_edu, pos_f):
+    """
+    Solutore esatto Euler-Bernoulli (trave continua su N+1 appoggi + sbalzi L_sx e L_dx)
+    con inviluppo NTC 2018 (carico totale + combinazioni a scacchiera).
+    """
+    EI = 100000.0  # Rigidezza di riferimento per calcolo rigido-elastico esatto (kNm^2)
+    
+    # Coordinate caratteristiche (estremità, appoggi, punto applicazione F)
+    x_appoggi = []
+    curr_x = sbalzo_sx
+    x_appoggi.append(curr_x)
+    for L_c in luci_campate:
+        curr_x += L_c
+        x_appoggi.append(curr_x)
+    L_tot = curr_x + sbalzo_dx
+
+    punti_chiave = [0.0, L_tot] + x_appoggi
+    if f_edu > 0.0 and 0.0 <= pos_f <= L_tot:
+        punti_chiave.append(pos_f)
+    punti_chiave.sort()
+
+    nodi = []
+    for x in punti_chiave:
+        if not nodi or abs(x - nodi[-1]) > 1e-6:
+            nodi.append(x)
+
+    n_nodi = len(nodi)
+    n_dof = 2 * n_nodi
+
+    # Identifica indice nodo per ciascun appoggio e per il carico concentrato F
+    indici_appoggi = [min(range(n_nodi), key=lambda i: abs(nodi[i] - xa)) for xa in x_appoggi]
+    idx_f = min(range(n_nodi), key=lambda i: abs(nodi[i] - pos_f)) if f_edu > 0.0 else None
+
+    # Definizione schemi di carico NTC 2018 (moltiplicatori su sbalzo_sx, campate..., sbalzo_dx)
+    n_camp = len(luci_campate)
+    schemi = [
+        {"nome": "Carico completo", "sx": 1.0, "camp": [1.0] * n_camp, "dx": 1.0}
+    ]
+    if n_camp > 1 or sbalzo_sx > 0.0 or sbalzo_dx > 0.0:
+        schemi.append({
+            "nome": "Scacchiera A (campate dispari cariche)",
+            "sx": 0.6,
+            "camp": [1.0 if i % 2 == 0 else 0.6 for i in range(n_camp)],
+            "dx": 0.6
+        })
+        schemi.append({
+            "nome": "Scacchiera B (campate pari cariche)",
+            "sx": 0.6,
+            "camp": [0.6 if i % 2 == 0 else 1.0 for i in range(n_camp)],
+            "dx": 0.6
+        })
+    if sbalzo_sx > 0.0:
+        schemi.append({
+            "nome": "Sbalzo Sx carico / Campata 1 scarica",
+            "sx": 1.0,
+            "camp": [0.6 if i == 0 else 1.0 for i in range(n_camp)],
+            "dx": 0.6
+        })
+    if sbalzo_dx > 0.0:
+        schemi.append({
+            "nome": "Sbalzo Dx carico / Ultima campata scarica",
+            "sx": 0.6,
+            "camp": [0.6 if i == n_camp - 1 else 1.0 for i in range(n_camp)],
+            "dx": 1.0
+        })
+
+    # Assemblaggio matrice rigidezza globale K
+    K_glob = [[0.0] * n_dof for _ in range(n_dof)]
+    for e in range(n_nodi - 1):
+        Le = nodi[e + 1] - nodi[e]
+        c = EI / (Le ** 3)
+        ke = [
+            [12 * c, 6 * Le * c, -12 * c, 6 * Le * c],
+            [6 * Le * c, 4 * (Le ** 2) * c, -6 * Le * c, 2 * (Le ** 2) * c],
+            [-12 * c, -6 * Le * c, 12 * c, -6 * Le * c],
+            [6 * Le * c, 2 * (Le ** 2) * c, -6 * Le * c, 4 * (Le ** 2) * c]
+        ]
+        dofs = [2 * e, 2 * e + 1, 2 * (e + 1), 2 * (e + 1) + 1]
+        for r in range(4):
+            for col in range(4):
+                K_glob[dofs[r]][dofs[col]] += ke[r][col]
+
+    # Griglia fitta per campionamento M(x), V(x) e frecce
+    x_grid = []
+    for e in range(n_nodi - 1):
+        n_sub = 25
+        for s in range(n_sub):
+            x_grid.append(nodi[e] + (nodi[e + 1] - nodi[e]) * (s / n_sub))
+    x_grid.append(L_tot)
+
+    M_env_pos = [0.0] * len(x_grid)
+    M_env_neg = [0.0] * len(x_grid)
+    V_env_max = [0.0] * len(x_grid)
+    R_max_app = [-1e9] * len(indici_appoggi)
+    R_min_app = [1e9] * len(indici_appoggi)
+
+    w_EI_camp_norm_max = 0.0  # max (w * EI / L_camp)
+    w_EI_sbalzo_norm_max = 0.0  # max (w * EI / (2 * L_sbalzo))
+
+    for idx_sc, sc in enumerate(schemi):
+        F_eq_dist = [0.0] * n_dof
+        q_elem = []
+
+        for e in range(n_nodi - 1):
+            xm = 0.5 * (nodi[e] + nodi[e + 1])
+            if xm < x_appoggi[0]:
+                mult = sc["sx"]
+            elif xm > x_appoggi[-1]:
+                mult = sc["dx"]
+            else:
+                mult = 1.0
+                for c_idx in range(n_camp):
+                    if x_appoggi[c_idx] <= xm <= x_appoggi[c_idx + 1]:
+                        mult = sc["camp"][c_idx]
+                        break
+            qe = q_edu * mult
+            q_elem.append(qe)
+            Le = nodi[e + 1] - nodi[e]
+            F_eq_dist[2 * e] += qe * Le / 2.0
+            F_eq_dist[2 * e + 1] += qe * (Le ** 2) / 12.0
+            F_eq_dist[2 * (e + 1)] += qe * Le / 2.0
+            F_eq_dist[2 * (e + 1) + 1] += -qe * (Le ** 2) / 12.0
+
+        F_tot = F_eq_dist[:]
+        if idx_f is not None:
+            F_tot[2 * idx_f] += f_edu
+
+        # Condizioni al contorno: v = 0 sugli appoggi
+        dofs_vincolati = set(2 * ia for ia in indici_appoggi)
+        dofs_liberi = [d for d in range(n_dof) if d not in dofs_vincolati]
+
+        K_rid = [[K_glob[r][c] for c in dofs_liberi] for r in dofs_liberi]
+        F_rid = [F_tot[r] for r in dofs_liberi]
+        U_rid = _risolvi_sistema_lineare(K_rid, F_rid)
+
+        U = [0.0] * n_dof
+        for idx_l, d in enumerate(dofs_liberi):
+            U[d] = U_rid[idx_l]
+
+        # Reazioni agli appoggi (verso l'alto positive)
+        for k_app, node_app in enumerate(indici_appoggi):
+            dof_v = 2 * node_app
+            ku = sum(K_glob[dof_v][c] * U[c] for c in range(n_dof))
+            R_val = F_eq_dist[dof_v] - ku
+            if R_val > R_max_app[k_app]:
+                R_max_app[k_app] = R_val
+            if R_val < R_min_app[k_app]:
+                R_min_app[k_app] = R_val
+
+        # Valutazione M(x), V(x) e w(x)*EI lungo x_grid
+        for ig, xg in enumerate(x_grid):
+            # Trova elemento e
+            e = min(n_nodi - 2, max(0, next((i for i in range(n_nodi - 1) if nodi[i] <= xg <= nodi[i + 1] + 1e-9), n_nodi - 2)))
+            Le = nodi[e + 1] - nodi[e]
+            xl = xg - nodi[e]
+            xi = xl / Le
+            qe = q_elem[e]
+
+            v1, th1, v2, th2 = U[2 * e], U[2 * e + 1], U[2 * (e + 1)], U[2 * (e + 1) + 1]
+
+            # Momento flettente M(x) (positivo = fibre tese inferiori)
+            v_hom_2 = ((-6 + 12 * xi) / (Le ** 2)) * v1 + ((-4 + 6 * xi) / Le) * th1 + ((6 - 12 * xi) / (Le ** 2)) * v2 + ((-2 + 6 * xi) / Le) * th2
+            M_fix = -(qe * (Le ** 2)) / 12.0 + (qe * Le / 2.0) * xl - 0.5 * qe * (xl ** 2)
+            M_x = -EI * v_hom_2 + M_fix
+
+            # Taglio V(x)
+            v_hom_3 = (12.0 / (Le ** 3)) * v1 + (6.0 / (Le ** 2)) * th1 - (12.0 / (Le ** 3)) * v2 + (6.0 / (Le ** 2)) * th2
+            V_fix = (qe * Le / 2.0) - qe * xl
+            V_x = -EI * v_hom_3 + V_fix
+
+            if M_x > M_env_pos[ig]:
+                M_env_pos[ig] = M_x
+            if M_x < M_env_neg[ig]:
+                M_env_neg[ig] = M_x
+            if abs(V_x) > V_env_max[ig]:
+                V_env_max[ig] = abs(V_x)
+
+            # Freccia w(x) * EI (solo sullo schema completo o scacchiera, rispetto alla corda degli appoggi)
+            H1 = 1 - 3 * (xi ** 2) + 2 * (xi ** 3)
+            H2 = Le * (xi - 2 * (xi ** 2) + (xi ** 3))
+            H3 = 3 * (xi ** 2) - 2 * (xi ** 3)
+            H4 = Le * (-(xi ** 2) + (xi ** 3))
+            w_EI = EI * (H1 * v1 + H2 * th1 + H3 * v2 + H4 * th2) + (qe * (xl ** 2) * ((Le - xl) ** 2)) / 24.0
+
+            if xg < x_appoggi[0] and sbalzo_sx > 0.0:
+                w_rel = abs(w_EI) / (2.0 * sbalzo_sx)
+                if w_rel > w_EI_sbalzo_norm_max:
+                    w_EI_sbalzo_norm_max = w_rel
+            elif xg > x_appoggi[-1] and sbalzo_dx > 0.0:
+                w_rel = abs(w_EI) / (2.0 * sbalzo_dx)
+                if w_rel > w_EI_sbalzo_norm_max:
+                    w_EI_sbalzo_norm_max = w_rel
+            else:
+                for c_idx in range(n_camp):
+                    if x_appoggi[c_idx] <= xg <= x_appoggi[c_idx + 1]:
+                        w_rel = max(0.0, w_EI) / luci_campate[c_idx]
+                        if w_rel > w_EI_camp_norm_max:
+                            w_EI_camp_norm_max = w_rel
+                        break
+
+    M_pos_max = max(M_env_pos) if M_env_pos else 0.0
+    M_neg_min = min(M_env_neg) if M_env_neg else 0.0
+    M_ed_max = max(M_pos_max, abs(M_neg_min))
+    V_ed_max = max(V_env_max) if V_env_max else 0.0
+    R_ed_max = max(R_max_app) if R_max_app else 0.0
+
+    return {
+        "L_tot": L_tot,
+        "x_appoggi": x_appoggi,
+        "x_grid": x_grid,
+        "M_env_pos": M_env_pos,
+        "M_env_neg": M_env_neg,
+        "V_env_max": V_env_max,
+        "M_pos_max": M_pos_max,
+        "M_neg_min": M_neg_min,
+        "M_ed_max": M_ed_max,
+        "V_ed_max": V_ed_max,
+        "R_max_app": R_max_app,
+        "R_min_app": R_min_app,
+        "R_ed_max": R_ed_max,
+        "w_EI_camp_norm_max": w_EI_camp_norm_max,
+        "w_EI_sbalzo_norm_max": w_EI_sbalzo_norm_max
+    }
+            
 # --- INIZIO APPLICAZIONE STREAMLIT ---
 
 st.set_page_config(page_title="Predimensionamento Strutturale NTC 2018", layout="wide")
@@ -2500,8 +2747,8 @@ with tab_xlam:
         )
 
 with tab_travi:
-    st.header("Modulo Dimensionamento Travi (Acciaio e Legno Lamellare)")
-    st.markdown("Questo modulo calcola e suggerisce la sezione della trave, permettendo di incrociare i carichi provenienti dal modulo XLAM o da travi secondarie precedentemente dimensionate.")
+    st.header("Modulo Dimensionamento Travi Continue e con Sbalzi (NTC 2018)")
+    st.markdown("Calcola travi ad una o più campate con eventuali sbalzi laterali, eseguendo l'inviluppo di carico a scacchiera NTC 2018 e verificando **SLU (Flessione + Taglio)** e **SLE (Freccia)**.")
     
     st.markdown("### 🧱 1. Materiale e Proprietà")
     col_mat1, col_mat2 = st.columns(2)
@@ -2514,12 +2761,36 @@ with tab_travi:
             classe_legno = st.selectbox("Classe Legno Lamellare", ["GL24h", "GL28h", "GL30h", "GL32h"], key="classe_legno_ui")
             essenza_legno = st.radio("Essenza", ["Abete", "Larice"], key="essenza_legno_ui")
             
-    col_geom1, col_geom2 = st.columns(2)
-    with col_geom1:
-        luce_trave = st.number_input("Luce di calcolo della trave (m)", min_value=1.0, value=5.0, step=0.1, key="luce_tr")
+    st.markdown("### 📐 2. Schema Statico: Campate e Sbalzi")
+    col_schema1, col_schema2, col_schema3 = st.columns(3)
+    with col_schema1:
+        num_campate_tr = st.number_input("Numero di campate", min_value=1, max_value=6, value=1, step=1, key="num_campate_tr")
+    with col_schema2:
+        sbalzo_sx_tr = st.number_input("Sbalzo sinistro L_sx (m)", min_value=0.0, value=0.0, step=0.1, key="sbalzo_sx_tr")
+    with col_schema3:
+        sbalzo_dx_tr = st.number_input("Sbalzo destro L_dx (m)", min_value=0.0, value=0.0, step=0.1, key="sbalzo_dx_tr")
+
+    luci_campate_tr = []
+    cols_luci = st.columns(int(num_campate_tr))
+    for i_c in range(int(num_campate_tr)):
+        with cols_luci[i_c]:
+            key_c = "luce_tr" if i_c == 0 else f"luce_tr_{i_c + 1}"
+            val_l = st.number_input(f"Luce Campata {i_c + 1} (m)", min_value=0.5, value=5.0, step=0.1, key=key_c)
+            luci_campate_tr.append(val_l)
+
+    L_totale_trave = sbalzo_sx_tr + sum(luci_campate_tr) + sbalzo_dx_tr
+    schema_txt = []
+    if sbalzo_sx_tr > 0:
+        schema_txt.append(f"(Sbalzo {sbalzo_sx_tr:.2f}m)")
+    for idx_l, l_val in enumerate(luci_campate_tr):
+        schema_txt.append(f"▲ Camp.{idx_l+1} [{l_val:.2f}m]")
+    schema_txt.append("▲")
+    if sbalzo_dx_tr > 0:
+        schema_txt.append(f"(Sbalzo {sbalzo_dx_tr:.2f}m)")
+    st.info(f"**Schema Statico ({num_campate_tr + 1} appoggi | Lunghezza totale = {L_totale_trave:.2f} m):**  \n{' ─── '.join(schema_txt)}")
     
     st.markdown("---")
-    st.markdown("### 📥 2. Carichi Uniformemente Distribuiti (q)")
+    st.markdown("### 📥 3. Carichi Uniformemente Distribuiti (q)")
     usa_xlam = st.checkbox("Importa reazione di appoggio dal modulo Solai XLAM", value=False, key="usa_xlam_ui")
     q_xlam_lineare = 0.0
     if usa_xlam:
@@ -2529,11 +2800,11 @@ with tab_travi:
         else:
             st.warning("⚠️ Nessun solaio XLAM calcolato precedentemente. (Esegui prima il calcolo nella scheda XLAM).")
             
-    q_distr_man = st.number_input("Aggiungi carico distribuito manuale q (kN/m)", min_value=0.0, value=0.0, step=0.5, key="q_distr_man")
+    q_distr_man = st.number_input("Aggiungi carico distribuito SLU manuale q (kN/m)", min_value=0.0, value=0.0, step=0.5, key="q_distr_man")
     q_tot_distr = q_xlam_lineare + q_distr_man
     
     st.markdown("---")
-    st.markdown("### 🎯 3. Carichi Concentrati (F)")
+    st.markdown("### 🎯 4. Carichi Concentrati (F)")
     usa_storico = st.checkbox("Importa reazione da una Trave precedentemente calcolata (es. orditura secondaria)", value=False, key="usa_storico_ui")
     f_conc_storico = 0.0
     if usa_storico:
@@ -2548,10 +2819,11 @@ with tab_travi:
             
     col_c1, col_c2 = st.columns(2)
     with col_c1:
-        f_conc_man = st.number_input("Aggiungi carico concentrato manuale F (kN)", min_value=0.0, value=0.0, step=1.0, key="f_conc_man")
+        f_conc_man = st.number_input("Aggiungi carico concentrato SLU manuale F (kN)", min_value=0.0, value=0.0, step=1.0, key="f_conc_man")
         f_tot_conc = f_conc_storico + f_conc_man
     with col_c2:
-        pos_f_conc = st.number_input("Distanza di applicazione del carico F dall'appoggio A (m)", min_value=0.0, max_value=luce_trave, value=luce_trave/2, step=0.1, key="pos_f_conc")
+        default_pos = min(L_totale_trave, sbalzo_sx_tr + luci_campate_tr[0] / 2.0)
+        pos_f_conc = st.number_input("Distanza di F dall'estremità sinistra della trave (m)", min_value=0.0, max_value=float(L_totale_trave), value=float(default_pos), step=0.1, key="pos_f_conc")
 
     col_btn_tr_run, col_btn_tr_reset = st.columns([4, 1])
     with col_btn_tr_run:
@@ -2560,55 +2832,165 @@ with tab_travi:
         st.button("🔄 Reset Modulo", use_container_width=True, key="reset_travi_btn", on_click=azzera_dati, args=("travi",))
 
     if btn_calc_travi:
-        a = pos_f_conc
-        b = luce_trave - pos_f_conc
-        
-        M_distr = (q_tot_distr * luce_trave**2) / 8.0
-        M_conc = (f_tot_conc * a * b) / luce_trave if f_tot_conc > 0 else 0.0
-        
-        R_A = (q_tot_distr * luce_trave / 2.0) + (f_tot_conc * b / luce_trave)
-        R_B = (q_tot_distr * luce_trave / 2.0) + (f_tot_conc * a / luce_trave)
-        R_max = max(R_A, R_B)
-        
-        M_ed = M_distr + M_conc
-        
-        st.write("---")
-        st.markdown("### 📊 Risultati Sollecitazioni")
-        st.write(f"**Momento Flettente Massimo (M_ed):** {M_ed:.2f} kNm")
-        st.write(f"**Reazione Massima agli Appoggi (V_ed):** {R_max:.2f} kN")
-        
-        st.markdown("### 🛠️ Profilo Suggerito (NTC 2018)")
-        if mat_trave == "Acciaio":
-            f_y = 27.5 if grado_acciaio == "S275" else 35.5 
-            w_el_req = (M_ed * 100) / f_y
-            if w_el_req < 150: sez_out = "IPE 200 / HEA 140"
-            elif w_el_req < 300: sez_out = "IPE 240 / HEA 180"
-            elif w_el_req < 600: sez_out = "IPE 330 / HEA 240"
-            elif w_el_req < 1200: sez_out = "IPE 450 / HEA 300"
-            else: sez_out = "IPE 600 / HEB 400"
-            st.success(f"**Profilo in Acciaio Ideale:** {sez_out} ({grado_acciaio})")
-            
+        if q_tot_distr <= 0 and f_tot_conc <= 0:
+            st.warning("⚠️ Inserisci almeno un carico distribuito o concentrato superiore a zero.")
         else:
-            f_mk = float(classe_legno[2:4])
-            k_mod = 0.8
-            gamma_m = 1.25
-            f_md = (f_mk * k_mod) / gamma_m
-            w_req_legno = (M_ed * 100) / (f_md * 10) 
-            b_opt = 20
-            h_req = math.sqrt((6 * w_req_legno) / b_opt)
-            h_opt = max(24, int((h_req + 3) // 4) * 4)
-            st.success(f"**Sezione in Legno Lamellare:** Base {b_opt} cm x Altezza {h_opt} cm ({classe_legno} - {essenza_legno})")
+            ris_tr = calcola_trave_continua_sbalzi(
+                luci_campate_tr, sbalzo_sx_tr, sbalzo_dx_tr, q_tot_distr, f_tot_conc, pos_f_conc
+            )
+            M_pos = ris_tr["M_pos_max"]
+            M_neg = ris_tr["M_neg_min"]
+            M_ed = ris_tr["M_ed_max"]
+            V_ed = ris_tr["V_ed_max"]
+            R_max = ris_tr["R_ed_max"]
 
-        if 'travi_storico' not in st.session_state:
-            st.session_state['travi_storico'] = []
-        
-        nome_nuova_trave = f"Trave L={luce_trave}m ({mat_trave}) #{len(st.session_state['travi_storico'])+1}"
-        st.session_state['travi_storico'].append({
-            'nome': nome_nuova_trave,
-            'reazione_max': R_max,
-            'M_ed': M_ed
-        })
-        st.info(f"✅ Dati della **{nome_nuova_trave}** salvati nello storico! Ora potrai selezionarla per farla scaricare come carico concentrato sulle travi principali successive.")
+            st.write("---")
+            st.markdown("### 📊 Risultati Inviluppo Sollecitazioni (SLU - NTC 2018)")
+            c_m1, c_m2, c_m3, c_m4 = st.columns(4)
+            c_m1.metric("Momento Positivo Max (Campata)", f"+{M_pos:.2f} kNm")
+            c_m2.metric("Momento Negativo Max (Appoggi/Sbalzi)", f"{M_neg:.2f} kNm")
+            c_m3.metric("Taglio Max (V_Ed)", f"{V_ed:.2f} kN")
+            c_m4.metric("Reazione Max Appoggio", f"{R_max:.2f} kN")
+
+            # Tabella reazioni per ogni singolo appoggio
+            dati_appoggi = []
+            for idx_a, xa in enumerate(ris_tr["x_appoggi"]):
+                r_max_i = ris_tr["R_max_app"][idx_a]
+                r_min_i = ris_tr["R_min_app"][idx_a]
+                stato_r = "⚠️ Attenzione: possibile sollevamento!" if r_min_i < -0.1 else "✅ Sempre compresso"
+                dati_appoggi.append({
+                    "Appoggio": f"Appoggio {idx_a + 1}",
+                    "Posizione x [m]": round(xa, 2),
+                    "Reazione Max SLU [kN]": round(r_max_i, 2),
+                    "Reazione Min SLU [kN]": round(r_min_i, 2),
+                    "Verifica Ancoraggio": stato_r
+                })
+            st.dataframe(pd.DataFrame(dati_appoggi), use_container_width=True, hide_index=True)
+
+            # Dimensionamento sezione (SLU Flessione + SLU Taglio + SLE Freccia L/250)
+            # Conversione carichi SLE caratteristici (~ SLU / 1.38)
+            fatt_sle = 1.0 / 1.38
+            w_EI_camp_sle = ris_tr["w_EI_camp_norm_max"] * fatt_sle      # [kNm^2] -> (w/L)*EI
+            w_EI_sbalzo_sle = ris_tr["w_EI_sbalzo_norm_max"] * fatt_sle  # [kNm^2] -> (w/(2*Ls))*EI
+
+            st.markdown("### 🛠️ Profilo Ottimizzato (Verificato SLU + SLE L/250)")
+            if mat_trave == "Acciaio":
+                f_yk = 275.0 if grado_acciaio == "S275" else 355.0
+                f_yd = f_yk / 1.05
+                f_vd = (f_yk / math.sqrt(3.0)) / 1.05
+                E_acc = 210000.0  # MPa
+
+                # Catalogo (Nome, W_el [cm3], I_y [cm4], A_v [cm2])
+                catalogo_ipe = [
+                    ("IPE 140", 77.3, 541.0, 7.64), ("IPE 160", 109.0, 869.0, 9.66),
+                    ("IPE 180", 146.0, 1317.0, 11.25), ("IPE 200", 194.0, 1943.0, 14.00),
+                    ("IPE 220", 252.0, 2772.0, 15.88), ("IPE 240", 324.0, 3892.0, 19.14),
+                    ("IPE 270", 429.0, 5790.0, 22.14), ("IPE 300", 557.0, 8356.0, 25.68),
+                    ("IPE 330", 713.0, 11770.0, 30.81), ("IPE 360", 904.0, 16270.0, 35.14),
+                    ("IPE 400", 1160.0, 23130.0, 42.69), ("IPE 450", 1500.0, 33740.0, 50.85),
+                    ("IPE 500", 1930.0, 48200.0, 59.87), ("IPE 550", 2440.0, 67120.0, 72.34),
+                    ("IPE 600", 3070.0, 92080.0, 83.78)
+                ]
+                catalogo_hea = [
+                    ("HEA 140", 155.0, 1033.0, 10.12), ("HEA 160", 220.0, 1673.0, 13.21),
+                    ("HEA 180", 294.0, 2510.0, 14.47), ("HEA 200", 389.0, 3692.0, 18.08),
+                    ("HEA 220", 515.0, 5410.0, 20.67), ("HEA 240", 675.0, 7763.0, 25.18),
+                    ("HEA 260", 836.0, 10450.0, 28.76), ("HEA 280", 1010.0, 13670.0, 31.74),
+                    ("HEA 300", 1260.0, 18260.0, 37.28), ("HEA 340", 1680.0, 27690.0, 44.95),
+                    ("HEA 400", 2310.0, 45070.0, 57.33)
+                ]
+
+                def trova_acciaio(cat):
+                    for nome_p, w_cm3, i_cm4, av_cm2 in cat:
+                        sigma_m = (M_ed * 1000.0) / w_cm3 if w_cm3 > 0 else 999.0
+                        tau_v = (V_ed * 10.0) / av_cm2 if av_cm2 > 0 else 999.0
+                        EI_kNm2 = E_acc * i_cm4 * 1e-5
+                        ratio_camp = (w_EI_camp_sle / EI_kNm2) if EI_kNm2 > 0 else 999.0
+                        ratio_sb = (w_EI_sbalzo_sle / EI_kNm2) if EI_kNm2 > 0 else 999.0
+                        if sigma_m <= f_yd and tau_v <= f_vd and ratio_camp <= (1.0 / 250.0) and ratio_sb <= (1.0 / 250.0):
+                            return nome_p, sigma_m / f_yd, max(ratio_camp, ratio_sb) * 250.0
+                    return None, 0.0, 0.0
+
+                scelto_ipe, sfr_fl_ipe, sfr_def_ipe = trova_acciaio(catalogo_ipe)
+                scelto_hea, sfr_fl_hea, sfr_def_hea = trova_acciaio(catalogo_hea)
+
+                if scelto_ipe:
+                    st.success(
+                        f"**Profilo Principale Consigliato:** **{scelto_ipe}** ({grado_acciaio}) — "
+                        f"Sfruttamento SLU Flessione: **{sfr_fl_ipe*100:.0f}%** | SLE Freccia (L/250): **{sfr_def_ipe*100:.0f}%**  \n"
+                        f"**Alternativa ribassata (HEA):** **{scelto_hea if scelto_hea else 'Oltre HEA 400'}**"
+                    )
+                else:
+                    st.error("⚠️ Sollecitazioni oltre IPE 600: prevedere trave composta saldata o ridurre le luci.")
+
+            else:
+                f_mk = float(classe_legno[2:4])
+                E_legno = 11500.0 if classe_legno == "GL24h" else (12600.0 if classe_legno == "GL28h" else (13000.0 if classe_legno == "GL30h" else 13700.0))
+                f_md = (f_mk * 0.8) / 1.25
+                f_vd = (3.5 * 0.8) / 1.25  # f_vk = 3.5 MPa per GLh (EN 14080)
+                k_def_legno = 1.6          # fattore deformazione viscosa finale (1 + 0.8*0.75)
+
+                sez_trovata = None
+                for b_cm in [14, 16, 20, 24]:
+                    for h_cm in range(20, 124, 4):
+                        w_cm3 = (b_cm * (h_cm ** 2)) / 6.0
+                        i_cm4 = (b_cm * (h_cm ** 3)) / 12.0
+                        a_cm2 = b_cm * h_cm
+
+                        sigma_m = (M_ed * 1000.0) / w_cm3
+                        tau_v = (1.5 * V_ed * 10.0) / (a_cm2 * 0.67)  # k_cr = 0.67 NTC 2018
+                        EI_kNm2 = E_legno * i_cm4 * 1e-5
+                        ratio_camp = (w_EI_camp_sle * k_def_legno) / EI_kNm2
+                        ratio_sb = (w_EI_sbalzo_sle * k_def_legno) / EI_kNm2
+
+                        if sigma_m <= f_md and tau_v <= f_vd and ratio_camp <= (1.0 / 250.0) and ratio_sb <= (1.0 / 250.0):
+                            sez_trovata = (b_cm, h_cm, sigma_m / f_md, max(ratio_camp, ratio_sb) * 250.0)
+                            break
+                    if sez_trovata:
+                        break
+
+                if sez_trovata:
+                    b_o, h_o, sfr_fl_l, sfr_def_l = sez_trovata
+                    st.success(
+                        f"**Sezione in Legno Lamellare Consigliata:** **Base {b_o} cm x Altezza {h_o} cm** ({classe_legno} - {essenza_legno})  \n"
+                        f"Sfruttamento SLU Flessione: **{sfr_fl_l*100:.0f}%** | SLE Freccia Finale $w_{{fin}}$ (L/250): **{sfr_def_l*100:.0f}%**"
+                    )
+                else:
+                    st.error("⚠️ Sollecitazioni oltre sezione 24x120 cm: aumentare il numero di campate o ridistribuire i carichi.")
+
+            # Diagramma interattivo M(x) e V(x)
+            fig_mv = go.Figure()
+            fig_mv.add_trace(go.Scatter(x=ris_tr["x_grid"], y=ris_tr["M_env_pos"], name="Momento Positivo M+ [kNm]", line=dict(color="#1f77b4", width=2.5), fill="tozeroy"))
+            fig_mv.add_trace(go.Scatter(x=ris_tr["x_grid"], y=ris_tr["M_env_neg"], name="Momento Negativo M- [kNm]", line=dict(color="#d62728", width=2.5), fill="tozeroy"))
+            fig_mv.add_trace(go.Scatter(x=ris_tr["x_grid"], y=ris_tr["V_env_max"], name="Inviluppo Taglio |V| [kN]", line=dict(color="#2ca02c", width=1.8, dash="dot")))
+            fig_mv.add_trace(go.Scatter(
+                x=ris_tr["x_appoggi"], y=[0.0] * len(ris_tr["x_appoggi"]),
+                mode="markers+text", name="Appoggi",
+                text=[f"App.{i+1}" for i in range(len(ris_tr["x_appoggi"]))],
+                textposition="bottom center",
+                marker=dict(symbol="triangle-up", size=12, color="black")
+            ))
+            fig_mv.update_layout(
+                title="Inviluppo Sollecitazioni NTC 2018 lungo l'asse trave",
+                xaxis_title="Ascissa trave x [m]",
+                yaxis_title="Momento [kNm] / Taglio [kN]",
+                height=360,
+                margin=dict(l=20, r=20, t=45, b=20),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+            )
+            st.plotly_chart(fig_mv, use_container_width=True)
+
+            if 'travi_storico' not in st.session_state:
+                st.session_state['travi_storico'] = []
+            
+            desc_luci = "+".join(f"{l:.1f}" for l in luci_campate_tr)
+            nome_nuova_trave = f"Trave L=[{desc_luci}]m ({mat_trave}) #{len(st.session_state['travi_storico'])+1}"
+            st.session_state['travi_storico'].append({
+                'nome': nome_nuova_trave,
+                'reazione_max': R_max,
+                'M_ed': M_ed
+            })
+            st.info(f"✅ Dati della **{nome_nuova_trave}** salvati nello storico! Puoi selezionarla per farla scaricare come carico concentrato sulle travi principali successive.")
 
 with tab_carport:
     st.header("Modulo Dimensionamento Strutturale Carport (NTC 2018)")
