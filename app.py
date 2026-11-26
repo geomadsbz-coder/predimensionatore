@@ -2761,7 +2761,7 @@ with tab_travi:
             classe_legno = st.selectbox("Classe Legno Lamellare", ["GL24h", "GL28h", "GL30h", "GL32h"], key="classe_legno_ui")
             essenza_legno = st.radio("Essenza", ["Abete", "Larice"], key="essenza_legno_ui")
             
-    st.markdown("### 📐 2. Schema Statico: Campate e Sbalzi")
+st.markdown("### 📐 2. Schema Statico: Campate e Sbalzi")
     col_schema1, col_schema2, col_schema3 = st.columns(3)
     with col_schema1:
         num_campate_tr = st.number_input("Numero di campate", min_value=1, max_value=12, value=1, step=1, key="num_campate_tr")
@@ -2789,12 +2789,6 @@ with tab_travi:
                         key=key_c
                     )
                     luci_campate_tr.append(val_l)
-    cols_luci = st.columns(int(num_campate_tr))
-    for i_c in range(int(num_campate_tr)):
-        with cols_luci[i_c]:
-            key_c = "luce_tr" if i_c == 0 else f"luce_tr_{i_c + 1}"
-            val_l = st.number_input(f"Luce Campata {i_c + 1} (m)", min_value=0.5, value=5.0, step=0.1, key=key_c)
-            luci_campate_tr.append(val_l)
 
     L_totale_trave = sbalzo_sx_tr + sum(luci_campate_tr) + sbalzo_dx_tr
     schema_txt = []
@@ -2805,7 +2799,7 @@ with tab_travi:
     schema_txt.append("▲")
     if sbalzo_dx_tr > 0:
         schema_txt.append(f"(Sbalzo {sbalzo_dx_tr:.2f}m)")
-    st.info(f"**Schema Statico ({num_campate_tr + 1} appoggi | Lunghezza totale = {L_totale_trave:.2f} m):**  \n{' ─── '.join(schema_txt)}")
+    st.info(f"**Schema Statico ({n_camp_int + 1} appoggi | Lunghezza totale = {L_totale_trave:.2f} m):**  \n{' ─── '.join(schema_txt)}")
     
     st.markdown("---")
     st.markdown("### 📥 3. Carichi Uniformemente Distribuiti (q)")
