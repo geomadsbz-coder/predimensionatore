@@ -2687,57 +2687,72 @@ with tab_xlam:
                     st.write(f"Strato carbonizzato rimosso: **{d_ef:.1f} mm**")
                     st.write(f"$\\sigma_{{m,fi,d}}$ = **{sigma_m_fi:.2f} MPa** (Lim. {f_md_fi:.2f} MPa)")
             
-            st.session_state['xlam_ultimi'] = {
-                'luogo': luogo_str_xlam,
-                'zona_sismica': zona_sismica_xlam,
-                'zona_vento': zona_vento_xlam,
-                'pressione_vento': press_vento_str_xlam,
-                'luce': L,
-                'sbalzo_sx': L_sx,
-                'sbalzo_dx': L_dx,
-                'g2_tot': g2_totale,
-                'qk': q_k_xlam,
-                'qsk': neve_base_xlam,
+            if 'xlam_storico' not in st.session_state:
+                st.session_state['xlam_storico'] = []
+
+            num_prog_xlam = len(st.session_state['xlam_storico']) + 1
+            etichetta_base = nome_solaio_xlam_ui.strip() if nome_solaio_xlam_ui.strip() else f"Solaio #{num_prog_xlam}"
+            desc_sbalzi = ""
+            if L_sx > 0 or L_dx > 0:
+                desc_sbalzi = f" + sbalzi ({L_sx:.1f}/{L_dx:.1f}m)"
+            nome_completo_solaio = f"{etichetta_base} — L={L:.2f}m{desc_sbalzi} [{pannello_idoneo['nome']}]"
+
+            dati_xlam_record = {
+                'nome_solaio': nome_completo_solaio,
+                'luogo': luogo_str_xlam, 'zona_sismica': zona_sismica_xlam,
+                'zona_vento': zona_vento_xlam, 'pressione_vento': press_vento_str_xlam,
+                'luce': L, 'sbalzo_sx': L_sx, 'sbalzo_dx': L_dx,
+                'g2_tot': g2_totale, 'qk': q_k_xlam, 'qsk': neve_base_xlam,
                 'accumulo_attivo': accumulo_xlam_attivo,
                 'tipo_ost': tipo_ost_xlam if accumulo_xlam_attivo else "",
                 'h_ost': h_ost_xlam if accumulo_xlam_attivo else 0,
-                'mu_calc': mu_xlam_calc,
-                'neve_fin': carico_neve_finale,
-                'lim_inst': limite_w_inst_ui,
-                'lim_netfin': limite_w_netfin_ui,
-                'lim_fin': limite_w_fin_ui,
-                'fuoco': classe_fuoco_xlam,
-                'pannello_nome': pannello_idoneo['nome'],
-                'spessore': pannello_idoneo['spessore'],
-                'strati': pannello_idoneo['strati'],
-                'g1': peso_proprio_g1,
-                'M_ed_kNm': M_ed_kNm,
-                'sigma_m': sigma_m,
-                'f_md': f_md,
-                'w_inst': w_camp_inst,
-                'w_fin': w_camp_fin,
-                'lim_inst_mm': lim_camp_inst,
-                'lim_fin_mm': lim_camp_fin,
-                'w_sx_inst': w_sx_inst,
-                'w_sx_fin': w_sx_fin,
-                'lim_sx_fin_mm': lim_sx_fin_mm,
-                'w_dx_inst': w_dx_inst,
-                'w_dx_fin': w_dx_fin,
-                'lim_dx_fin_mm': lim_dx_fin_mm,
-                'd_ef': d_ef,
-                'sigma_m_fi': sigma_m_fi if classe_fuoco_xlam != "R 0" else 0,
+                'mu_calc': mu_xlam_calc, 'neve_fin': carico_neve_finale,
+                'lim_inst': limite_w_inst_ui, 'lim_netfin': limite_w_netfin_ui, 'lim_fin': limite_w_fin_ui,
+                'fuoco': classe_fuoco_xlam, 'pannello_nome': pannello_idoneo['nome'],
+                'spessore': pannello_idoneo['spessore'], 'strati': pannello_idoneo['strati'],
+                'g1': peso_proprio_g1, 'sigma_m': sigma_m, 'f_md': f_md,
+                'w_inst': w_camp_inst, 'w_fin': w_camp_fin,
+                'lim_inst_mm': lim_camp_inst, 'lim_fin_mm': lim_camp_fin,
+                'w_sx_fin': w_sx_fin, 'lim_sx_fin_mm': lim_sx_fin_mm,
+                'w_dx_fin': w_dx_fin, 'lim_dx_fin_mm': lim_dx_fin_mm,
+                'd_ef': d_ef, 'sigma_m_fi': sigma_m_fi if classe_fuoco_xlam != "R 0" else 0,
                 'f_md_fi': f_md_fi if classe_fuoco_xlam != "R 0" else 0,
                 'reazione_appoggio': reazione_appoggio_xlam
             }
+            st.session_state['xlam_ultimi'] = dati_xlam_record
+            st.session_state['xlam_storico'].append(dati_xlam_record)
+            st.info(f"💾 **{nome_completo_solaio}** aggiunto all'elenco solai (Reazione SLU = **{reazione_appoggio_xlam:.2f} kN/m**). Puoi ora calcolare altri solai con luci diverse o importarli tutti nel modulo **Dimensionamento Travi**.")
         else:
-            st.error("Nessun pannello XLAM dal database standard (fino a 320mm) risulta verificato. Prova a diminuire la luce o gli sbalzi, ridurre i carichi, o prevedere dei supporti intermedi per il solaio.")
+            st.error("Nessun pannello XLAM dal database standard (fino a 320mm) risulta verificato. Prova a diminuire la luce o gli sbalzi, ridurre i carichi, o prevedere dei supporti intermedi.")
+
+    if 'xlam_storico' in st.session_state and len(st.session_state['xlam_storico']) > 0:
+        st.markdown("---")
+        st.markdown("### 📚 Solai XLAM Calcolati in Sessione (Disponibili per le Travi)")
+        tabella_xlam = [
+            {
+                "Solaio": s['nome_solaio'],
+                "Luce [m]": s['luce'],
+                "Sbalzi Sx / Dx [m]": f"{s['sbalzo_sx']:.2f} / {s['sbalzo_dx']:.2f}",
+                "Pannello XLAM": s['pannello_nome'],
+                "Reazione Appoggio SLU [kN/m]": round(s['reazione_appoggio'], 2)
+            }
+            for s in st.session_state['xlam_storico']
+        ]
+        st.dataframe(pd.DataFrame(tabella_xlam), use_container_width=True, hide_index=True)
+
+        def _svuota_storico_xlam():
+            st.session_state['xlam_storico'] = []
+            if 'xlam_ultimi' in st.session_state:
+                del st.session_state['xlam_ultimi']
+
+        st.button("🗑️ Svuota Elenco Solai XLAM", on_click=_svuota_storico_xlam, key="btn_clear_xlam_storico")
 
     if 'xlam_ultimi' in st.session_state:
         st.markdown("---")
         dx = st.session_state['xlam_ultimi']
         word_file_xlam = genera_word_xlam(dx)
         st.download_button(
-            label="📄 Scarica Relazione Solaio XLAM in Word (.docx)",
+            label=f"📄 Scarica Relazione Ultimo Solaio ({dx['pannello_nome']}) in Word (.docx)",
             data=word_file_xlam,
             file_name=f"Relazione_Solaio_XLAM_{dx['pannello_nome'].replace(' ', '_')}.docx",
             mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
