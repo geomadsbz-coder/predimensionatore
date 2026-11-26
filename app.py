@@ -1738,14 +1738,13 @@ def _risolvi_sistema_lineare(A, b):
             x[i] = (M[i][n] - somma) / M[i][i]
     return x
 
-def calcola_trave_continua_sbalzi(luci_campate, sbalzo_sx, sbalzo_dx, q_edu, f_edu, pos_f):
+def calcola_trave_continua_sbalzi(luci_campate, sbalzo_sx, sbalzo_dx, carichi_distribuiti, f_edu, pos_f):
     """
     Solutore esatto Euler-Bernoulli (trave continua su N+1 appoggi + sbalzi L_sx e L_dx)
-    con inviluppo NTC 2018 (carico totale + combinazioni a scacchiera).
+    con inviluppo NTC 2018 e carichi distribuiti multipli su tratti [x_start, x_end].
     """
     EI = 100000.0  # Rigidezza di riferimento per calcolo rigido-elastico esatto (kNm^2)
     
-    # Coordinate caratteristiche (estremità, appoggi, punto applicazione F)
     x_appoggi = []
     curr_x = sbalzo_sx
     x_appoggi.append(curr_x)
@@ -1757,6 +1756,12 @@ def calcola_trave_continua_sbalzi(luci_campate, sbalzo_sx, sbalzo_dx, q_edu, f_e
     punti_chiave = [0.0, L_tot] + x_appoggi
     if f_edu > 0.0 and 0.0 <= pos_f <= L_tot:
         punti_chiave.append(pos_f)
+    for cd in carichi_distribuiti:
+        xs = max(0.0, min(L_tot, float(cd.get("x_start", 0.0))))
+        xe = max(0.0, min(L_tot, float(cd.get("x_end", L_tot))))
+        if xe > xs:
+            punti_chiave.append(xs)
+            punti_chiave.append(xe)
     punti_chiave.sort()
 
     nodi = []
@@ -1767,11 +1772,9 @@ def calcola_trave_continua_sbalzi(luci_campate, sbalzo_sx, sbalzo_dx, q_edu, f_e
     n_nodi = len(nodi)
     n_dof = 2 * n_nodi
 
-    # Identifica indice nodo per ciascun appoggio e per il carico concentrato F
     indici_appoggi = [min(range(n_nodi), key=lambda i: abs(nodi[i] - xa)) for xa in x_appoggi]
     idx_f = min(range(n_nodi), key=lambda i: abs(nodi[i] - pos_f)) if f_edu > 0.0 else None
 
-    # Definizione schemi di carico NTC 2018 (moltiplicatori su sbalzo_sx, campate..., sbalzo_dx)
     n_camp = len(luci_campate)
     schemi = [
         {"nome": "Carico completo", "sx": 1.0, "camp": [1.0] * n_camp, "dx": 1.0}
@@ -1804,7 +1807,6 @@ def calcola_trave_continua_sbalzi(luci_campate, sbalzo_sx, sbalzo_dx, q_edu, f_e
             "dx": 1.0
         })
 
-    # Assemblaggio matrice rigidezza globale K
     K_glob = [[0.0] * n_dof for _ in range(n_dof)]
     for e in range(n_nodi - 1):
         Le = nodi[e + 1] - nodi[e]
@@ -1820,7 +1822,6 @@ def calcola_trave_continua_sbalzi(luci_campate, sbalzo_sx, sbalzo_dx, q_edu, f_e
             for col in range(4):
                 K_glob[dofs[r]][dofs[col]] += ke[r][col]
 
-    # Griglia fitta per campionamento M(x), V(x) e frecce
     x_grid = []
     for e in range(n_nodi - 1):
         n_sub = 25
@@ -1834,8 +1835,8 @@ def calcola_trave_continua_sbalzi(luci_campate, sbalzo_sx, sbalzo_dx, q_edu, f_e
     R_max_app = [-1e9] * len(indici_appoggi)
     R_min_app = [1e9] * len(indici_appoggi)
 
-    w_EI_camp_norm_max = 0.0  # max (w * EI / L_camp)
-    w_EI_sbalzo_norm_max = 0.0  # max (w * EI / (2 * L_sbalzo))
+    w_EI_camp_norm_max = 0.0
+    w_EI_sbalzo_norm_max = 0.0
 
     for idx_sc, sc in enumerate(schemi):
         F_eq_dist = [0.0] * n_dof
@@ -1853,7 +1854,11 @@ def calcola_trave_continua_sbalzi(luci_campate, sbalzo_sx, sbalzo_dx, q_edu, f_e
                     if x_appoggi[c_idx] <= xm <= x_appoggi[c_idx + 1]:
                         mult = sc["camp"][c_idx]
                         break
-            qe = q_edu * mult
+            q_base_elem = sum(
+                float(cd["q"]) for cd in carichi_distribuiti
+                if float(cd["x_start"]) <= xm <= float(cd["x_end"]) and float(cd["x_end"]) > float(cd["x_start"])
+            )
+            qe = q_base_elem * mult
             q_elem.append(qe)
             Le = nodi[e + 1] - nodi[e]
             F_eq_dist[2 * e] += qe * Le / 2.0
@@ -1865,7 +1870,6 @@ def calcola_trave_continua_sbalzi(luci_campate, sbalzo_sx, sbalzo_dx, q_edu, f_e
         if idx_f is not None:
             F_tot[2 * idx_f] += f_edu
 
-        # Condizioni al contorno: v = 0 sugli appoggi
         dofs_vincolati = set(2 * ia for ia in indici_appoggi)
         dofs_liberi = [d for d in range(n_dof) if d not in dofs_vincolati]
 
@@ -1877,7 +1881,6 @@ def calcola_trave_continua_sbalzi(luci_campate, sbalzo_sx, sbalzo_dx, q_edu, f_e
         for idx_l, d in enumerate(dofs_liberi):
             U[d] = U_rid[idx_l]
 
-        # Reazioni agli appoggi (verso l'alto positive)
         for k_app, node_app in enumerate(indici_appoggi):
             dof_v = 2 * node_app
             ku = sum(K_glob[dof_v][c] * U[c] for c in range(n_dof))
@@ -1887,9 +1890,7 @@ def calcola_trave_continua_sbalzi(luci_campate, sbalzo_sx, sbalzo_dx, q_edu, f_e
             if R_val < R_min_app[k_app]:
                 R_min_app[k_app] = R_val
 
-        # Valutazione M(x), V(x) e w(x)*EI lungo x_grid
         for ig, xg in enumerate(x_grid):
-            # Trova elemento e
             e = min(n_nodi - 2, max(0, next((i for i in range(n_nodi - 1) if nodi[i] <= xg <= nodi[i + 1] + 1e-9), n_nodi - 2)))
             Le = nodi[e + 1] - nodi[e]
             xl = xg - nodi[e]
@@ -1898,12 +1899,10 @@ def calcola_trave_continua_sbalzi(luci_campate, sbalzo_sx, sbalzo_dx, q_edu, f_e
 
             v1, th1, v2, th2 = U[2 * e], U[2 * e + 1], U[2 * (e + 1)], U[2 * (e + 1) + 1]
 
-            # Momento flettente M(x) (positivo = fibre tese inferiori)
             v_hom_2 = ((-6 + 12 * xi) / (Le ** 2)) * v1 + ((-4 + 6 * xi) / Le) * th1 + ((6 - 12 * xi) / (Le ** 2)) * v2 + ((-2 + 6 * xi) / Le) * th2
             M_fix = -(qe * (Le ** 2)) / 12.0 + (qe * Le / 2.0) * xl - 0.5 * qe * (xl ** 2)
             M_x = -EI * v_hom_2 + M_fix
 
-            # Taglio V(x)
             v_hom_3 = (12.0 / (Le ** 3)) * v1 + (6.0 / (Le ** 2)) * th1 - (12.0 / (Le ** 3)) * v2 + (6.0 / (Le ** 2)) * th2
             V_fix = (qe * Le / 2.0) - qe * xl
             V_x = -EI * v_hom_3 + V_fix
@@ -1915,7 +1914,6 @@ def calcola_trave_continua_sbalzi(luci_campate, sbalzo_sx, sbalzo_dx, q_edu, f_e
             if abs(V_x) > V_env_max[ig]:
                 V_env_max[ig] = abs(V_x)
 
-            # Freccia w(x) * EI (solo sullo schema completo o scacchiera, rispetto alla corda degli appoggi)
             H1 = 1 - 3 * (xi ** 2) + 2 * (xi ** 3)
             H2 = Le * (xi - 2 * (xi ** 2) + (xi ** 3))
             H3 = 3 * (xi ** 2) - 2 * (xi ** 3)
