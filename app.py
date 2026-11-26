@@ -2761,7 +2761,7 @@ with tab_travi:
             classe_legno = st.selectbox("Classe Legno Lamellare", ["GL24h", "GL28h", "GL30h", "GL32h"], key="classe_legno_ui")
             essenza_legno = st.radio("Essenza", ["Abete", "Larice"], key="essenza_legno_ui")
             
-st.markdown("### 📐 2. Schema Statico: Campate e Sbalzi")
+    st.markdown("### 📐 2. Schema Statico: Campate e Sbalzi")
     col_schema1, col_schema2, col_schema3 = st.columns(3)
     with col_schema1:
         num_campate_tr = st.number_input("Numero di campate", min_value=1, max_value=12, value=1, step=1, key="num_campate_tr")
