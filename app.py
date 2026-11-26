@@ -2827,7 +2827,7 @@ with tab_travi:
 
         if lista_solai_disp:
             mappa_solai = {
-                f"{s.get('nome_solaio', f'Solaio L={s[\"luce\"]}m')} → R = {s['reazione_appoggio']:.2f} kN/m": s
+                f"{s.get('nome_solaio', 'Solaio L=' + str(s['luce']) + 'm')} → R = {s['reazione_appoggio']:.2f} kN/m": s
                 for s in lista_solai_disp
             }
             opzioni_nomi = list(mappa_solai.keys())
