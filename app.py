@@ -2764,13 +2764,31 @@ with tab_travi:
     st.markdown("### 📐 2. Schema Statico: Campate e Sbalzi")
     col_schema1, col_schema2, col_schema3 = st.columns(3)
     with col_schema1:
-        num_campate_tr = st.number_input("Numero di campate", min_value=1, max_value=6, value=1, step=1, key="num_campate_tr")
+        num_campate_tr = st.number_input("Numero di campate", min_value=1, max_value=12, value=1, step=1, key="num_campate_tr")
     with col_schema2:
-        sbalzo_sx_tr = st.number_input("Sbalzo sinistro L_sx (m)", min_value=0.0, value=0.0, step=0.1, key="sbalzo_sx_tr")
+        sbalzo_sx_tr = st.number_input("Sbalzo sinistro L_sx (m)", min_value=0.0, value=0.0, step=0.1, format="%.2f", key="sbalzo_sx_tr")
     with col_schema3:
-        sbalzo_dx_tr = st.number_input("Sbalzo destro L_dx (m)", min_value=0.0, value=0.0, step=0.1, key="sbalzo_dx_tr")
+        sbalzo_dx_tr = st.number_input("Sbalzo destro L_dx (m)", min_value=0.0, value=0.0, step=0.1, format="%.2f", key="sbalzo_dx_tr")
 
+    st.markdown("#### Lunghezza singole campate (modificabili indipendentemente)")
     luci_campate_tr = []
+    n_camp_int = int(num_campate_tr)
+    for riga_start in range(0, n_camp_int, 3):
+        cols_riga = st.columns(3)
+        for offset in range(3):
+            i_c = riga_start + offset
+            if i_c < n_camp_int:
+                with cols_riga[offset]:
+                    key_c = "luce_tr" if i_c == 0 else f"luce_tr_{i_c + 1}"
+                    val_l = st.number_input(
+                        f"Campata {i_c + 1} (App.{i_c + 1} → App.{i_c + 2}) [m]",
+                        min_value=0.5,
+                        value=5.0,
+                        step=0.1,
+                        format="%.2f",
+                        key=key_c
+                    )
+                    luci_campate_tr.append(val_l)
     cols_luci = st.columns(int(num_campate_tr))
     for i_c in range(int(num_campate_tr)):
         with cols_luci[i_c]:
