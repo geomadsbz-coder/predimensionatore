@@ -2486,6 +2486,7 @@ with tab_xlam:
 
     st.markdown("---")
     
+    nome_solaio_xlam_ui = st.text_input("Nome / Identificativo Solaio (opzionale, es. Solaio Campata Nord)", value="", key="nome_solaio_xlam_ui")
     col_x1, col_x2, col_x3 = st.columns(3)
     with col_x1:
         luce_xlam_ui = st.number_input("Luce campata principale del solaio (m)", min_value=1.0, value=5.0, step=0.1, key="luce_xlam_ui")
