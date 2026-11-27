@@ -1959,7 +1959,52 @@ def calcola_trave_continua_sbalzi(luci_campate, sbalzo_sx, sbalzo_dx, carichi_di
         "w_EI_camp_norm_max": w_EI_camp_norm_max,
         "w_EI_sbalzo_norm_max": w_EI_sbalzo_norm_max
     }
-            
+
+def genera_word_platform_frame(dpf):
+    doc = Document()
+    doc.add_heading("Relazione di Predimensionamento Solaio Platform Frame (NTC 2018)", level=1)
+    doc.add_paragraph(f"Località / Cantiere: {dpf.get('luogo', 'N.D.')}")
+    doc.add_paragraph(f"Azione Sismica: {dpf.get('zona_sismica', 'N.D.')} | Vento: {dpf.get('zona_vento', 'N.D.')} ({dpf.get('pressione_vento', 'N.D.')})")
+
+    doc.add_heading("1. Geometria e Carichi di Progetto", level=2)
+    doc.add_paragraph(
+        f"Luce campata principale: {dpf['luce']:.2f} m | "
+        f"Sbalzo Sx: {dpf['sbalzo_sx']:.2f} m | Sbalzo Dx: {dpf['sbalzo_dx']:.2f} m"
+    )
+    doc.add_paragraph(
+        f"Interasse travetti: {dpf['interasse_cm']:.1f} cm | "
+        f"Materiale: {dpf['classe_legno']}"
+    )
+    doc.add_paragraph(
+        f"Peso proprio strutturale travetti (G1): {dpf['g1']:.2f} kN/m² | "
+        f"Permanenti portati (G2): {dpf['g2_tot']:.2f} kN/m²"
+    )
+    doc.add_paragraph(
+        f"Sovraccarico d'esercizio (Qk): {dpf['qk']:.2f} kN/m² | "
+        f"Carico neve considerato (qs): {dpf['neve_fin']:.2f} kN/m²"
+    )
+
+    doc.add_heading("2. Sezione Ottimizzata e Verifiche NTC 2018 / EN 1995-1-1", level=2)
+    doc.add_paragraph(f"Sezione travetto adottata: {dpf['sezione_nome']} (b = {dpf['b_mm']} mm x h = {dpf['h_mm']} mm) a interasse {dpf['interasse_cm']:.1f} cm")
+    doc.add_paragraph(f"Reazione massima agli appoggi (SLU): {dpf['reazione_appoggio']:.2f} kN/m (per metro lineare di trave portante)")
+    doc.add_paragraph(f"Verifica a Flessione (SLU): M_Ed = {dpf['M_ed_kNm']:.2f} kNm | sigma_m,d = {dpf['sigma_m']:.2f} MPa <= f_m,d = {dpf['f_md']:.2f} MPa")
+    doc.add_paragraph(f"Verifica a Taglio (SLU): V_Ed = {dpf['V_ed_kN']:.2f} kN | tau_d = {dpf['tau_d']:.2f} MPa <= f_v,d = {dpf['f_vd']:.2f} MPa")
+    doc.add_paragraph(
+        f"Verifica Deformabilità (SLE): w_inst = {dpf['w_inst']:.2f} mm (Lim. {dpf['lim_inst_mm']:.1f} mm) | "
+        f"w_fin = {dpf['w_fin']:.2f} mm (Lim. {dpf['lim_fin_mm']:.1f} mm)"
+    )
+    if dpf['fuoco'] != "R 0":
+        doc.add_paragraph(
+            f"Verifica Antincendio ({dpf['fuoco']} - 3 lati esposti): d_ef = {dpf['d_ef']:.1f} mm | "
+            f"Sezione residua: {dpf['b_fi']:.1f}x{dpf['h_fi']:.1f} mm | "
+            f"sigma_m,fi,d = {dpf['sigma_m_fi']:.2f} MPa <= f_m,fi,d = {dpf['f_md_fi']:.2f} MPa"
+        )
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    buf.seek(0)
+    return buf
+
 # --- INIZIO APPLICAZIONE STREAMLIT ---
 
 st.set_page_config(page_title="Predimensionamento Strutturale NTC 2018", layout="wide")
@@ -2005,7 +2050,7 @@ with st.sidebar:
     st.button("🔄 Nuovo Progetto / Reset Totale", use_container_width=True, on_click=azzera_dati, args=("tutto",))
 
 
-tab_principale, tab_xlam, tab_travi, tab_carport = st.tabs(["🏗️ Struttura Principale Capannone", "🪵 Dimensionamento Solaio XLAM", "📏 Dimensionamento Travi", "🚗 Dimensionamento Carport"])
+tab_principale, tab_xlam, tab_pf, tab_travi, tab_carport = st.tabs(["🏗️ Struttura Principale Capannone", "🪵 Dimensionamento Solaio XLAM", "🪚 Dimensionamento Solaio Platform Frame", "📏 Dimensionamento Travi", "🚗 Dimensionamento Carport"])
 
 with tab_principale:
     st.subheader("Analisi Capitolato / Appunti di Progetto e File (CAD o PDF)")
@@ -2760,6 +2805,337 @@ with tab_xlam:
             use_container_width=True
         )
 
+with tab_pf:
+    st.header("Modulo Dimensionamento Solai Platform Frame (NTC 2018)")
+    st.markdown("Dimensionamento orditura a travetti in legno (Massiccio KVH C24 o Lamellare GL24h) secondo **NTC 2018 / EN 1995-1-1** e resistenza al fuoco **EN 1995-1-2** (esposizione su 3 lati).")
+
+    st.markdown("### 📍 Localizzazione Cantiere Solaio (Google Maps e Comune)")
+    col_pf_loc1, col_pf_loc2 = st.columns([2, 1])
+    with col_pf_loc1:
+        maps_url_pf = st.text_input("Incolla il link di Google Maps del cantiere (Platform Frame):", value="", key="maps_url_pf")
+    with col_pf_loc2:
+        _, _, luogo_estratto_pf = estrai_dati_da_url_maps(maps_url_pf)
+        comune_pf = st.text_input("Comune di installazione (Platform Frame)", value=luogo_estratto_pf, key="comune_pf")
+
+    st.markdown("---")
+
+    col_pf_id1, col_pf_id2, col_pf_id3 = st.columns([2, 1, 1])
+    with col_pf_id1:
+        nome_solaio_pf_ui = st.text_input("Nome / Identificativo Solaio (opzionale, es. Solaio Piano Primo)", value="", key="nome_solaio_pf_ui")
+    with col_pf_id2:
+        interasse_travetti_ui = st.number_input("Interasse travetti (cm)", min_value=20.0, max_value=120.0, value=60.0, step=2.5, key="interasse_travetti_ui")
+    with col_pf_id3:
+        classe_legno_pf_ui = st.selectbox("Classe materiale travetti", ["C24 (Legno Massiccio / KVH)", "GL24h (Legno Lamellare)"], key="classe_legno_pf_ui")
+
+    col_pf1, col_pf2, col_pf3 = st.columns(3)
+    with col_pf1:
+        luce_pf_ui = st.number_input("Luce campata principale del solaio (m)", min_value=1.0, value=5.0, step=0.1, key="luce_pf_ui")
+    with col_pf2:
+        sbalzo_sx_pf_ui = st.number_input("Sbalzo a sinistra L_sx (m)", min_value=0.0, value=0.0, step=0.1, key="sbalzo_sx_pf_ui")
+    with col_pf3:
+        sbalzo_dx_pf_ui = st.number_input("Sbalzo a destra L_dx (m)", min_value=0.0, value=0.0, step=0.1, key="sbalzo_dx_pf_ui")
+
+    st.markdown("#### Pesi Permanenti Portati (G2)")
+    if 'carichi_g2_pf' not in st.session_state:
+        st.session_state['carichi_g2_pf'] = pd.DataFrame([
+            {"Descrizione": "Assito OSB / Tavolato strutturale", "Carico [kN/m²]": 0.20},
+            {"Descrizione": "Massetto e pavimentazione", "Carico [kN/m²]": 1.50},
+            {"Descrizione": "Impianti, isolante e controsoffitto", "Carico [kN/m²]": 0.50}
+        ])
+
+    df_g2_pf = st.data_editor(st.session_state['carichi_g2_pf'], num_rows="dynamic", use_container_width=True, key="pf_g2_editor")
+
+    st.markdown("#### Sovraccarichi Variabili (Lascia 0.0 sul Neve per calcolo automatico da Maps)")
+    col_qpf1, col_qpf2 = st.columns(2)
+    with col_qpf1:
+        q_k_pf = st.number_input("Sovraccarico Accidentale - Qk (kN/m²)", min_value=0.0, value=2.0, step=0.5, key="q_k_pf")
+    with col_qpf2:
+        qs_k_pf = st.number_input("Carico Neve al suolo - qsk manuale (kN/m²)", min_value=0.0, value=0.0, step=0.1, key="qs_k_pf")
+
+    st.markdown("#### ❄️ Accumulo Neve (Copertura - NTC 2018)")
+    accumulo_pf_attivo = st.checkbox("Considera Accumulo Neve", key="chk_acc_pf")
+    if accumulo_pf_attivo:
+        col_apf1, col_apf2 = st.columns(2)
+        with col_apf1:
+            tipo_ost_pf = st.selectbox("Tipologia Ostacolo", ["Parapetto", "Edificio adiacente più alto"], key="tipo_ost_pf")
+        with col_apf2:
+            h_ost_pf = st.number_input("Altezza ostacolo h (m)", min_value=0.0, value=1.0, step=0.1, key="h_ost_pf")
+
+    st.markdown("#### Stati limite di esercizio (SLE) - Limiti di Freccia")
+    col_slpf1, col_slpf2, col_slpf3 = st.columns(3)
+    with col_slpf1:
+        limite_w_inst_pf_ui = st.number_input("Valore limite w_inst (L / ...)", min_value=100, value=300, step=10, key="limite_w_inst_pf_ui")
+    with col_slpf2:
+        limite_w_netfin_pf_ui = st.number_input("Valore limite w_net,fin (L / ...)", min_value=100, value=300, step=10, key="limite_w_netfin_pf_ui")
+    with col_slpf3:
+        limite_w_fin_pf_ui = st.number_input("Valore limite w_fin (L / ...)", min_value=100, value=250, step=10, key="limite_w_fin_pf_ui")
+
+    st.markdown("#### Resistenza al Fuoco")
+    classe_fuoco_pf = st.selectbox("Requisito Antincendio (carbonizzazione su 3 lati: intradosso + fianchi)", ["R 0", "R 30", "R 60", "R 90"], key="pf_fuoco")
+
+    def _reset_modulo_pf():
+        for k in list(st.session_state.keys()):
+            if k in ("maps_url_pf", "comune_pf", "nome_solaio_pf_ui", "interasse_travetti_ui", "luce_pf_ui", "sbalzo_sx_pf_ui", "sbalzo_dx_pf_ui", "carichi_g2_pf", "q_k_pf", "qs_k_pf", "chk_acc_pf", "pf_ultimi", "pf_storico"):
+                del st.session_state[k]
+
+    col_btn_pf_run, col_btn_pf_reset = st.columns([4, 1])
+    with col_btn_pf_run:
+        btn_calc_pf = st.button("Dimensiona Solaio Platform Frame", type="primary")
+    with col_btn_pf_reset:
+        st.button("🔄 Reset Modulo", use_container_width=True, key="reset_pf_btn", on_click=_reset_modulo_pf)
+
+    if btn_calc_pf:
+        lat_pf, lon_pf, place_pf = estrai_dati_da_url_maps(maps_url_pf)
+        comune_finale_pf = comune_pf if comune_pf else place_pf
+        luogo_str_pf, qsk_pf, zona_vento_pf, press_vento_str_pf, zona_sismica_pf, alt_pf = estrai_parametri_ntc_da_coordinate_e_comune(lat_pf, lon_pf, comune_finale_pf)
+
+        neve_base_pf = qs_k_pf if qs_k_pf > 0.0 else qsk_pf
+        g2_totale_pf = df_g2_pf["Carico [kN/m²]"].fillna(0.0).sum()
+
+        if accumulo_pf_attivo and neve_base_pf > 0:
+            mu_pf_calc = min(2.0 if tipo_ost_pf == "Parapetto" else 4.0, max(0.8, 2.0 * h_ost_pf / neve_base_pf))
+            carico_neve_finale_pf = mu_pf_calc * neve_base_pf
+        else:
+            mu_pf_calc = 0.8
+            carico_neve_finale_pf = neve_base_pf
+
+        st.success(f"📍 Località rilevata: {luogo_str_pf}  \n🌍 Azione Sismica: **{zona_sismica_pf}** | 💨 Vento: **{zona_vento_pf} ({press_vento_str_pf})**")
+
+        is_glulam_pf = "GL24h" in classe_legno_pf_ui
+        E_mean_pf = 11500.0 if is_glulam_pf else 11000.0
+        f_mk_pf = 24.0
+        f_vk_pf = 3.5 if is_glulam_pf else 4.0
+        gamma_m_pf = 1.45 if is_glulam_pf else 1.50
+        peso_spec_legno = 4.5 if is_glulam_pf else 4.2  # kN/m3
+        k_mod_pf = 0.80
+        k_def_pf = 0.80
+        k_cr_pf = 0.67
+
+        f_md_pf = f_mk_pf * k_mod_pf / gamma_m_pf
+        f_vd_pf = f_vk_pf * k_mod_pf / gamma_m_pf
+
+        d_ef_pf = 0.0
+        if classe_fuoco_pf == "R 30": d_ef_pf = 30 * 0.65 + 7.0
+        elif classe_fuoco_pf == "R 60": d_ef_pf = 60 * 0.65 + 7.0
+        elif classe_fuoco_pf == "R 90": d_ef_pf = 90 * 0.65 + 7.0
+
+        travetti_pf_db = [
+            {"nome": "Travetto 6x14 cm", "b": 60, "h": 140},
+            {"nome": "Travetto 6x16 cm", "b": 60, "h": 160},
+            {"nome": "Travetto 6x18 cm", "b": 60, "h": 180},
+            {"nome": "Travetto 6x20 cm", "b": 60, "h": 200},
+            {"nome": "Travetto 8x20 cm", "b": 80, "h": 200},
+            {"nome": "Travetto 8x22 cm", "b": 80, "h": 220},
+            {"nome": "Travetto 8x24 cm", "b": 80, "h": 240},
+            {"nome": "Travetto 10x24 cm", "b": 100, "h": 240},
+            {"nome": "Travetto 10x26 cm", "b": 100, "h": 260},
+            {"nome": "Travetto 10x28 cm", "b": 100, "h": 280},
+            {"nome": "Travetto 12x28 cm", "b": 120, "h": 280},
+            {"nome": "Travetto 12x30 cm", "b": 120, "h": 300},
+            {"nome": "Travetto 14x32 cm", "b": 140, "h": 320},
+            {"nome": "Travetto 14x36 cm", "b": 140, "h": 360},
+            {"nome": "Travetto 16x40 cm", "b": 160, "h": 400}
+        ]
+
+        L = luce_pf_ui
+        L_sx = sbalzo_sx_pf_ui
+        L_dx = sbalzo_dx_pf_ui
+        i_t = interasse_travetti_ui / 100.0
+        L_mm = L * 1000.0
+        L_sx_mm = L_sx * 1000.0
+        L_dx_mm = L_dx * 1000.0
+
+        travetto_idoneo = None
+
+        for tr in travetti_pf_db:
+            b_mm = float(tr["b"])
+            h_mm = float(tr["h"])
+            peso_proprio_g1_pf = ((b_mm / 1000.0) * (h_mm / 1000.0) * peso_spec_legno) / i_t
+
+            q_min_mq = 1.0 * (peso_proprio_g1_pf + g2_totale_pf)
+            q_slu_mq = 1.3 * (peso_proprio_g1_pf + g2_totale_pf) + 1.5 * q_k_pf + 1.5 * 0.5 * carico_neve_finale_pf
+
+            q_min_tr = q_min_mq * i_t
+            q_slu_tr = q_slu_mq * i_t
+
+            # Momenti SLU sul singolo travetto
+            M_A = (q_slu_tr * L_sx**2) / 2.0
+            M_B = (q_slu_tr * L_dx**2) / 2.0
+            M_A_min = (q_min_tr * L_sx**2) / 2.0
+            M_B_min = (q_min_tr * L_dx**2) / 2.0
+            M_camp = max(0.0, (q_slu_tr * L**2) / 8.0 - (M_A_min + M_B_min) / 2.0)
+
+            M_ed_kNm = max(M_camp, M_A, M_B)
+            M_ed = M_ed_kNm * 1000000.0
+
+            # Taglio SLU sul singolo travetto
+            V_sx = q_slu_tr * L_sx
+            V_dx = q_slu_tr * L_dx
+            V_A_c = (q_slu_tr * L) / 2.0 + (M_A - M_B_min) / L
+            V_B_c = (q_slu_tr * L) / 2.0 + (M_B - M_A_min) / L
+            V_ed_kN = max(V_sx, V_dx, V_A_c, V_B_c)
+
+            W_y = (b_mm * (h_mm ** 2)) / 6.0
+            I_y = (b_mm * (h_mm ** 3)) / 12.0
+
+            sigma_m = M_ed / W_y
+            tau_d = (1.5 * V_ed_kN * 1000.0) / (b_mm * h_mm * k_cr_pf)
+            check_slu = (sigma_m <= f_md_pf) and (tau_d <= f_vd_pf)
+
+            # Frecce SLE sul singolo travetto
+            q_G_tr = ((peso_proprio_g1_pf + g2_totale_pf) * i_t) / 1000.0
+            q_Q_tr = ((q_k_pf + carico_neve_finale_pf) * i_t) / 1000.0
+            EI = E_mean_pf * I_y
+
+            w_camp_G = max(0.0, (5.0 * q_G_tr * L_mm**4) / (384.0 * EI) - (q_G_tr * (L_sx_mm**2 + L_dx_mm**2) * L_mm**2) / (32.0 * EI))
+            w_camp_Q = (5.0 * q_Q_tr * L_mm**4) / (384.0 * EI)
+            w_camp_inst = w_camp_G + w_camp_Q
+            w_camp_fin = w_camp_G * (1.0 + k_def_pf) + w_camp_Q * (1.0 + 0.3 * k_def_pf)
+
+            lim_camp_inst = L_mm / limite_w_inst_pf_ui
+            lim_camp_fin = L_mm / limite_w_fin_pf_ui
+            lim_camp_netfin = L_mm / limite_w_netfin_pf_ui
+            check_camp = (w_camp_inst <= lim_camp_inst) and (w_camp_fin <= lim_camp_fin) and (w_camp_fin <= lim_camp_netfin)
+
+            check_sx = True
+            w_sx_fin = 0.0
+            lim_sx_fin_mm = (2.0 * L_sx_mm / limite_w_fin_pf_ui) if L_sx > 0 else 0.0
+            if L_sx > 0:
+                w_sx_G = max(0.0, (q_G_tr * L_sx_mm**4) / (8.0 * EI) + (q_G_tr * L_sx_mm**3 * L_mm) / (6.0 * EI) - (q_G_tr * L_mm**3 * L_sx_mm) / (24.0 * EI) - (q_G_tr * L_dx_mm**2 * L_mm * L_sx_mm) / (12.0 * EI))
+                w_sx_Q = (q_Q_tr * L_sx_mm**3 * (3.0 * L_sx_mm + 4.0 * L_mm)) / (24.0 * EI)
+                w_sx_inst = w_sx_G + w_sx_Q
+                w_sx_fin = w_sx_G * (1.0 + k_def_pf) + w_sx_Q * (1.0 + 0.3 * k_def_pf)
+                check_sx = (w_sx_inst <= (2.0 * L_sx_mm / limite_w_inst_pf_ui)) and (w_sx_fin <= lim_sx_fin_mm) and (w_sx_fin <= (2.0 * L_sx_mm / limite_w_netfin_pf_ui))
+
+            check_dx = True
+            w_dx_fin = 0.0
+            lim_dx_fin_mm = (2.0 * L_dx_mm / limite_w_fin_pf_ui) if L_dx > 0 else 0.0
+            if L_dx > 0:
+                w_dx_G = max(0.0, (q_G_tr * L_dx_mm**4) / (8.0 * EI) + (q_G_tr * L_dx_mm**3 * L_mm) / (6.0 * EI) - (q_G_tr * L_mm**3 * L_dx_mm) / (24.0 * EI) - (q_G_tr * L_sx_mm**2 * L_mm * L_dx_mm) / (12.0 * EI))
+                w_dx_Q = (q_Q_tr * L_dx_mm**3 * (3.0 * L_dx_mm + 4.0 * L_mm)) / (24.0 * EI)
+                w_dx_inst = w_dx_G + w_dx_Q
+                w_dx_fin = w_dx_G * (1.0 + k_def_pf) + w_dx_Q * (1.0 + 0.3 * k_def_pf)
+                check_dx = (w_dx_inst <= (2.0 * L_dx_mm / limite_w_inst_pf_ui)) and (w_dx_fin <= lim_dx_fin_mm) and (w_dx_fin <= (2.0 * L_dx_mm / limite_w_netfin_pf_ui))
+
+            check_fuoco = True
+            sigma_m_fi = 0.0
+            b_fi = b_mm
+            h_fi = h_mm
+            f_md_fi = 1.15 * f_mk_pf / 1.0
+            if d_ef_pf > 0:
+                b_fi = b_mm - 2.0 * d_ef_pf
+                h_fi = h_mm - d_ef_pf
+                if b_fi <= 10.0 or h_fi <= 10.0:
+                    check_fuoco = False
+                else:
+                    W_y_fi = (b_fi * (h_fi ** 2)) / 6.0
+                    q_fi_tr = (1.0 * (peso_proprio_g1_pf + g2_totale_pf) + 1.0 * 0.3 * q_k_pf) * i_t
+                    M_A_fi = (q_fi_tr * L_sx**2) / 2.0
+                    M_B_fi = (q_fi_tr * L_dx**2) / 2.0
+                    M_camp_fi = max(0.0, (q_fi_tr * L**2) / 8.0 - (M_A_fi + M_B_fi) / 2.0)
+                    M_ed_fi = max(M_camp_fi, M_A_fi, M_B_fi) * 1000000.0
+                    sigma_m_fi = M_ed_fi / W_y_fi
+                    check_fuoco = sigma_m_fi <= f_md_fi
+
+            if check_slu and check_camp and check_sx and check_dx and check_fuoco:
+                travetto_idoneo = tr
+                break
+
+        if travetto_idoneo:
+            R_A_max = (q_slu_mq * (L + L_sx)**2 - q_min_mq * L_dx**2) / (2.0 * L)
+            R_B_max = (q_slu_mq * (L + L_dx)**2 - q_min_mq * L_sx**2) / (2.0 * L)
+            reazione_appoggio_pf = max(R_A_max, R_B_max)
+
+            st.success(f"✅ **Solaio Platform Frame Ottimizzato Trovato:** {travetto_idoneo['nome']} a interasse **{interasse_travetti_ui:.1f} cm** ({classe_legno_pf_ui})")
+            st.write(f"Peso proprio strutturale travetti (G1): **{peso_proprio_g1_pf:.2f} kN/m²** | Reazione max appoggio (SLU): **{reazione_appoggio_pf:.2f} kN/m**")
+
+            c_pf_r1, c_pf_r2, c_pf_r3 = st.columns(3)
+            with c_pf_r1:
+                st.markdown("#### Verifica SLU (Flessione e Taglio)")
+                st.write(f"$M_{{Ed,max}}$ = **{M_ed_kNm:.2f} kNm** | $\\sigma_{{m,d}}$ = **{sigma_m:.2f} MPa** (Lim. {f_md_pf:.2f} MPa)")
+                st.write(f"$V_{{Ed,max}}$ = **{V_ed_kN:.2f} kN** | $\\tau_d$ = **{tau_d:.2f} MPa** (Lim. {f_vd_pf:.2f} MPa)")
+            with c_pf_r2:
+                st.markdown("#### Verifica Frecce (SLE)")
+                st.write(f"**Campata:** $w_{{inst}}$ = **{w_camp_inst:.2f} mm** | $w_{{fin}}$ = **{w_camp_fin:.2f} mm** (Lim. {lim_camp_fin:.1f} mm)")
+                if L_sx > 0:
+                    st.write(f"**Sbalzo Sx:** $w_{{fin}}$ = **{w_sx_fin:.2f} mm** (Lim. {lim_sx_fin_mm:.1f} mm)")
+                if L_dx > 0:
+                    st.write(f"**Sbalzo Dx:** $w_{{fin}}$ = **{w_dx_fin:.2f} mm** (Lim. {lim_dx_fin_mm:.1f} mm)")
+            with c_pf_r3:
+                st.markdown("#### Verifica Antincendio")
+                if classe_fuoco_pf == "R 0":
+                    st.write("Nessun requisito richiesto.")
+                else:
+                    st.write(f"Carbonizzazione 3 lati ($d_{{ef}}$ = {d_ef_pf:.1f} mm) → Sez. res. **{b_fi:.0f}x{h_fi:.0f} mm**")
+                    st.write(f"$\\sigma_{{m,fi,d}}$ = **{sigma_m_fi:.2f} MPa** (Lim. {f_md_fi:.2f} MPa)")
+
+            if 'pf_storico' not in st.session_state:
+                st.session_state['pf_storico'] = []
+
+            num_prog_pf = len(st.session_state['pf_storico']) + 1
+            etichetta_pf = nome_solaio_pf_ui.strip() if nome_solaio_pf_ui.strip() else f"Solaio PF #{num_prog_pf}"
+            desc_sb_pf = f" + sbalzi ({L_sx:.1f}/{L_dx:.1f}m)" if (L_sx > 0 or L_dx > 0) else ""
+            nome_completo_pf = f"{etichetta_pf} — L={L:.2f}m{desc_sb_pf} [{travetto_idoneo['nome']} i={interasse_travetti_ui:.0f}cm]"
+
+            dati_pf_record = {
+                'nome_solaio': nome_completo_pf,
+                'luogo': luogo_str_pf, 'zona_sismica': zona_sismica_pf,
+                'zona_vento': zona_vento_pf, 'pressione_vento': press_vento_str_pf,
+                'luce': L, 'sbalzo_sx': L_sx, 'sbalzo_dx': L_dx,
+                'interasse_cm': interasse_travetti_ui, 'classe_legno': classe_legno_pf_ui,
+                'g2_tot': g2_totale_pf, 'qk': q_k_pf, 'qsk': neve_base_pf,
+                'neve_fin': carico_neve_finale_pf, 'fuoco': classe_fuoco_pf,
+                'sezione_nome': travetto_idoneo['nome'], 'b_mm': int(b_mm), 'h_mm': int(h_mm),
+                'g1': peso_proprio_g1_pf, 'M_ed_kNm': M_ed_kNm, 'V_ed_kN': V_ed_kN,
+                'sigma_m': sigma_m, 'f_md': f_md_pf, 'tau_d': tau_d, 'f_vd': f_vd_pf,
+                'w_inst': w_camp_inst, 'w_fin': w_camp_fin,
+                'lim_inst_mm': lim_camp_inst, 'lim_fin_mm': lim_camp_fin,
+                'd_ef': d_ef_pf, 'b_fi': b_fi, 'h_fi': h_fi,
+                'sigma_m_fi': sigma_m_fi, 'f_md_fi': f_md_fi,
+                'reazione_appoggio': reazione_appoggio_pf
+            }
+            st.session_state['pf_ultimi'] = dati_pf_record
+            st.session_state['pf_storico'].append(dati_pf_record)
+            st.info(f"💾 **{nome_completo_pf}** aggiunto all'elenco solai (Reazione SLU = **{reazione_appoggio_pf:.2f} kN/m**).")
+        else:
+            st.error("Nessuna sezione di travetto dal database standard (fino a 16x40 cm) risulta verificata. Prova a ridurre l'interasse dei travetti, diminuire la luce o gli sbalzi.")
+
+    if 'pf_storico' in st.session_state and len(st.session_state['pf_storico']) > 0:
+        st.markdown("---")
+        st.markdown("### 📚 Solai Platform Frame Calcolati in Sessione (Disponibili per le Travi)")
+        tabella_pf = [
+            {
+                "Solaio": s['nome_solaio'],
+                "Luce [m]": s['luce'],
+                "Sbalzi Sx / Dx [m]": f"{s['sbalzo_sx']:.2f} / {s['sbalzo_dx']:.2f}",
+                "Interasse [cm]": s['interasse_cm'],
+                "Sezione Travetto": s['sezione_nome'],
+                "Reazione Appoggio SLU [kN/m]": round(s['reazione_appoggio'], 2)
+            }
+            for s in st.session_state['pf_storico']
+        ]
+        st.dataframe(pd.DataFrame(tabella_pf), use_container_width=True, hide_index=True)
+
+        def _svuota_storico_pf():
+            st.session_state['pf_storico'] = []
+            if 'pf_ultimi' in st.session_state:
+                del st.session_state['pf_ultimi']
+
+        st.button("🗑️ Svuota Elenco Solai Platform Frame", on_click=_svuota_storico_pf, key="btn_clear_pf_storico")
+
+    if 'pf_ultimi' in st.session_state:
+        st.markdown("---")
+        dpf = st.session_state['pf_ultimi']
+        word_file_pf = genera_word_platform_frame(dpf)
+        st.download_button(
+            label=f"📄 Scarica Relazione Ultimo Solaio Platform Frame ({dpf['sezione_nome']}) in Word (.docx)",
+            data=word_file_pf,
+            file_name=f"Relazione_Solaio_PlatformFrame_{dpf['sezione_nome'].replace(' ', '_')}.docx",
+            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            type="primary",
+            use_container_width=True
+        )
+
 with tab_travi:
     st.header("Modulo Dimensionamento Travi Continue e con Sbalzi (NTC 2018)")
     st.markdown("Calcola travi ad una o più campate con eventuali sbalzi laterali, eseguendo l'inviluppo di carico a scacchiera NTC 2018 e verificando **SLU (Flessione + Taglio)** e **SLE (Freccia)**.")
@@ -2821,7 +3197,7 @@ with tab_travi:
     carichi_distribuiti_tr = []
 
     if usa_xlam:
-        lista_solai_disp = st.session_state.get('xlam_storico', [])
+        lista_solai_disp = st.session_state.get('xlam_storico', []) + st.session_state.get('pf_storico', [])
         if not lista_solai_disp and 'xlam_ultimi' in st.session_state:
             lista_solai_disp = [st.session_state['xlam_ultimi']]
 
