@@ -2243,7 +2243,7 @@ with tab_principale:
 
     st.markdown("### 📐 Dimensioni Geometriche dell'Edificio (Modificabili)")
     col_dim1, col_dim2, col_dim3, col_dim4, col_dim5 = st.columns(5)
-st.markdown("#### 📐 Campate Longitudinali e Sbalzi Arcarecci in Testata")
+    st.markdown("#### 📐 Campate Longitudinali e Sbalzi Arcarecci in Testata")
     col_cap_c1, col_cap_c2, col_cap_c3 = st.columns(3)
     with col_cap_c1:
         num_campate_cap = st.number_input("Numero campate (tra i portali)", min_value=1, max_value=30, value=5, step=1, key="num_campate_cap")
