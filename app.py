@@ -2282,7 +2282,8 @@ with tab_principale:
 
     interasse_portali = max(fasce_portali)
     luce_arcarecci_gov = max(max(luci_campate_cap), 2.0 * max(sbalzo_arc_sx, sbalzo_arc_dx))
-
+    lunghezza_edificio_ui = lunghezza_edificio
+    interasse_portali_ui = interasse_portali
     st.info(
         f"**Riepilogo Longitudinale:** {n_camp_cap_int} campate [{' + '.join(f'{l:.2f}' for l in luci_campate_cap)} m] = **{lunghezza_portali:.2f} m** tra portali di testata | "
         f"Sbalzi testata: Sx **{sbalzo_arc_sx:.2f} m** / Dx **{sbalzo_arc_dx:.2f} m** | "
