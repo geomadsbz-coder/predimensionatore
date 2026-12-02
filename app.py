@@ -1128,7 +1128,7 @@ def genera_modello_3d(dati):
         for idx_x, x_val in enumerate(x_arc_list):
             z_val = altezza_gronda + (altezza_colmo - altezza_gronda) * (x_val / luce_totale)
             show_leg_arc = (idx_x == 0)
-            fig.add_trace(go.Scatter3d(x=[x_val, x_val], y=[y_portali[0], y_portali[-1]], z=[z_val, z_val], mode='lines', line=dict(color='gray', width=2, dash='dot'), name='Arcarecci' if show_leg_arc else '', showlegend=show_leg_arc))
+            fig.add_trace(go.Scatter3d(x=[x_val, x_val], y=[y_arc_start, y_arc_end], z=[z_val, z_val], mode='lines', line=dict(color='gray', width=2, dash='dot'), name='Arcarecci' if show_leg_arc else '', showlegend=show_leg_arc))
     else:
         half_luce = luce_totale / 2.0
         x_arc_left = []
@@ -1141,10 +1141,11 @@ def genera_modello_3d(dati):
         for idx_x, x_val in enumerate(x_arc_left):
             z_val = altezza_gronda + (altezza_colmo - altezza_gronda) * (x_val / half_luce)
             show_leg_arc = (idx_x == 0)
-            fig.add_trace(go.Scatter3d(x=[x_val, x_val], y=[y_portali[0], y_portali[-1]], z=[z_val, z_val], mode='lines', line=dict(color='gray', width=2, dash='dot'), name='Arcarecci' if show_leg_arc else '', showlegend=show_leg_arc))
+            fig.add_trace(go.Scatter3d(x=[x_val, x_val], y=[y_arc_start, y_arc_end], z=[z_val, z_val], mode='lines', line=dict(color='gray', width=2, dash='dot'), name='Arcarecci' if show_leg_arc else '', showlegend=show_leg_arc))
             if x_val < half_luce - 1e-5:
                 x_right = luce_totale - x_val
-                fig.add_trace(go.Scatter3d(x=[x_right, x_right], y=[y_portali[0], y_portali[-1]], z=[z_val, z_val], mode='lines', line=dict(color='gray', width=2, dash='dot'), showlegend=False))
+                fig.add_trace(go.Scatter3d(x=[x_right, x_right], y=[y_arc_start, y_arc_end], z=[z_val, z_val], mode='lines', line=dict(color='gray', width=2, dash='dot'), showlegend=False))
+```[cite: 13]
 
     raw_indici = dati.get('campate_controventi_indici', [0, num_campate - 1])
     if isinstance(raw_indici, list): campate_controventi = [int(i) for i in raw_indici if isinstance(i, (int, float))]
