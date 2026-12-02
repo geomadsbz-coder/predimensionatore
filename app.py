@@ -1680,7 +1680,7 @@ def genera_dxf_edificio(dati, distinta):
     num_appoggi = dati.get('num_appoggi', 3)
     tipo_cop = dati.get('tipo_copertura', 'Bi-falda')
     
-luci_campate = dati.get('luci_campate', [])
+    luci_campate = dati.get('luci_campate', [])
     sbalzo_arc_sx = float(dati.get('sbalzo_arcarecci_sx', 0.0))
     sbalzo_arc_dx = float(dati.get('sbalzo_arcarecci_dx', 0.0))
 
