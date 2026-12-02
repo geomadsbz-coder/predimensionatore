@@ -1074,9 +1074,9 @@ def genera_modello_3d(dati):
             else:
                 fig.add_trace(go.Scatter3d(x=[0, luce_totale/2, luce_totale], y=[y, y, y], z=[altezza_gronda, altezza_colmo, altezza_gronda], mode='lines', line=dict(color='firebrick', width=6), name='Travi di Falda' if show_leg_trave else '', showlegend=show_leg_trave))
 
-    passo_mont_timpano = dati.get('passo_montanti_timpano', 0)
+    passo_montanti_timpano = float(dati.get('passo_montanti_timpano', 0))
     num_mont_camp_timpano = int(dati.get('num_montanti_timpano_singolo', 0) / max(1, num_appoggi - 1))
-    if passo_mont_timpano > 0 and num_mont_camp_timpano > 0:
+    if passo_montanti_timpano > 0 and num_mont_camp_timpano > 0:
         x_montanti_timpano = []
         for x_start in x_pilastri[:-1]:
             for m in range(1, num_mont_camp_timpano + 1):
