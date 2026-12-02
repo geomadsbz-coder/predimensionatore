@@ -1145,7 +1145,6 @@ def genera_modello_3d(dati):
             if x_val < half_luce - 1e-5:
                 x_right = luce_totale - x_val
                 fig.add_trace(go.Scatter3d(x=[x_right, x_right], y=[y_arc_start, y_arc_end], z=[z_val, z_val], mode='lines', line=dict(color='gray', width=2, dash='dot'), showlegend=False))
-```[cite: 13]
 
     raw_indici = dati.get('campate_controventi_indici', [0, num_campate - 1])
     if isinstance(raw_indici, list): campate_controventi = [int(i) for i in raw_indici if isinstance(i, (int, float))]
