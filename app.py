@@ -1002,8 +1002,19 @@ def genera_modello_3d(dati):
     tipo_copertura = dati.get('tipo_copertura', 'Bi-falda')
     interasse_arcarecci = dati.get('passo_arcarecci_calc', 1.5)
     
-    num_campate = max(1, int(round(lunghezza_edificio / interasse_portali))) if interasse_portali > 0 else 1
-    y_portali = [i * interasse_portali for i in range(num_campate + 1)]
+    luci_campate = dati.get('luci_campate', [])
+    sbalzo_arc_sx = float(dati.get('sbalzo_arcarecci_sx', 0.0))
+    sbalzo_arc_dx = float(dati.get('sbalzo_arcarecci_dx', 0.0))
+    if luci_campate and len(luci_campate) > 0:
+        y_portali = [0.0]
+        for lc in luci_campate:
+            y_portali.append(y_portali[-1] + float(lc))
+        num_campate = len(luci_campate)
+    else:
+        num_campate = max(1, int(round(lunghezza_edificio / interasse_portali)))
+        y_portali = [i * interasse_portali for i in range(num_campate + 1)]
+    y_arc_start = -sbalzo_arc_sx
+    y_arc_end = y_portali[-1] + sbalzo_arc_dx
     
     if num_appoggi == 2: x_pilastri = [0.0, luce_totale]
     elif num_appoggi == 3: x_pilastri = [0.0, luce_totale / 2.0, luce_totale]
@@ -1669,20 +1680,35 @@ def genera_dxf_edificio(dati, distinta):
     num_appoggi = dati.get('num_appoggi', 3)
     tipo_cop = dati.get('tipo_copertura', 'Bi-falda')
     
-    num_campate = max(1, int(round(L / i_portali))) if i_portali > 0 else 1
-    
-    # Pianta strutturale (origine 0,0)
-    msp.add_lwpolyline([(0, 0), (B, 0), (B, L), (0, L), (0, 0)], dxfattribs={'color': 7})
-    
+luci_campate = dati.get('luci_campate', [])
+    sbalzo_arc_sx = float(dati.get('sbalzo_arcarecci_sx', 0.0))
+    sbalzo_arc_dx = float(dati.get('sbalzo_arcarecci_dx', 0.0))
+
+    if luci_campate and len(luci_campate) > 0:
+        y_portali_dxf = [0.0]
+        for lc in luci_campate:
+            y_portali_dxf.append(y_portali_dxf[-1] + float(lc))
+    else:
+        num_campate = max(1, int(round(L / i_portali))) if i_portali > 0 else 1
+        y_portali_dxf = [c * i_portali for c in range(num_campate + 1)]
+
+    y_tot_portali = y_portali_dxf[-1]
+    y_arc_sx = -sbalzo_arc_sx
+    y_arc_dx = y_tot_portali + sbalzo_arc_dx
+
+    # Pianta strutturale portali (origine 0,0) e ingombro arcarecci di testata
+    msp.add_lwpolyline([(0, 0), (B, 0), (B, y_tot_portali), (0, y_tot_portali), (0, 0)], dxfattribs={'color': 7})
+    if sbalzo_arc_sx > 0.0 or sbalzo_arc_dx > 0.0:
+        msp.add_lwpolyline([(0, y_arc_sx), (B, y_arc_sx), (B, y_arc_dx), (0, y_arc_dx), (0, y_arc_sx)], dxfattribs={'color': 3})
+
     if num_appoggi == 2:
         x_pil = [0.0, B]
     elif num_appoggi == 3:
         x_pil = [0.0, B / 2.0, B]
     else:
         x_pil = [0.0, B / 3.0, (2.0 * B) / 3.0, B]
-        
-    for c in range(num_campate + 1):
-        y = c * i_portali
+
+    for y in y_portali_dxf:
         msp.add_line((0, y), (B, y), dxfattribs={'color': 1})
         for xp in x_pil:
             msp.add_lwpolyline([
@@ -2005,6 +2031,131 @@ def genera_word_platform_frame(dpf):
     buf.seek(0)
     return buf
 
+def calcola_qsk_ntc_da_comune_e_quota(comune, quota_slm, luogo_rilevato="", qsk_fallback=1.50):
+    """
+    Calcola il carico neve al suolo q_sk [kN/m²] secondo NTC 2018 § 3.4.2
+    in funzione della Zona Neve (dedotta dal Comune/Provincia) e della quota altimetrica manuale [m].
+    """
+    testo = f" {comune} {luogo_rilevato} ".lower()
+    testo = re.sub(r"[,;/\-]", " ", testo)
+
+    prov_zona_1_alpina = [
+        "aosta", "valle d'aosta", "belluno", "bergamo", "biella", "bolzano", "bozen",
+        "alto adige", "sudtirol", "südtirol", "brescia", "como", "cuneo", "lecco",
+        "pordenone", "sondrio", "torino", "trento", "trentino", "udine",
+        "verbano", "cusio", "ossola", "vercelli", "vicenza",
+        "appiano", "frangarto", "caldar", "merano", "bressanone", "brunico", "vipiteno",
+        "laives", "egna", "ortisei", "selva di val gardena", "corvara", "dobbiaco",
+        "san candido", "silandro", "males", "rovereto", "pergine", "riva del garda",
+        "cles", "cavalese", "predazzo", "moena", "canazei", "madonna di campiglio",
+        "cortina", "feltre", "treviglio", "claut", "tolmezzo", "gemona", "cividale",
+        "bassano del grappa", "schio", "thiene", "asiago", "domodossola", "verbania",
+        "alba", "bra", "mondovi", "saluzzo", "savigliano", "fossano", "ivrea",
+        "pinerolo", "chieri", "moncalieri", "collegno", "rivoli", "susa", "bardonecchia",
+        "sestriere", "courmayeur", "chiavenna", "tirano", "bormio", "livigno",
+        "desenzano", "montichiari", "lumezzane", "darfo", "edolo", "ponte di legno",
+        "cantu", "erba", "merate"
+    ]
+    sigle_1_alpina = ["ao", "bl", "bg", "bi", "bz", "bs", "co", "cn", "lc", "pn", "so", "to", "tn", "ud", "vb", "vc", "vi"]
+
+    prov_zona_1_med = [
+        "alessandria", "ancona", "asti", "bologna", "cremona", "forli", "cesena",
+        "lodi", "milano", "modena", "monza", "brianza", "novara", "parma", "pavia",
+        "pesaro", "urbino", "piacenza", "ravenna", "reggio emilia", "reggio nell'emilia",
+        "rimini", "treviso", "varese",
+        "imola", "casalecchio", "carpi", "sassuolo", "formigine", "castelfranco emilia",
+        "vignola", "mirandola", "faenza", "lugo", "cervia", "riccione", "cattolica",
+        "fidenza", "salsomaggiore", "fiorenzuola", "voghera", "vigevano", "crema",
+        "casalmaggiore", "seregno", "lissone", "desio", "cesano maderno", "sesto san giovanni",
+        "cinisello", "legnano", "rho", "gallarate", "busto arsizio", "saronno",
+        "borgomanero", "arona", "casale monferrato", "tortona", "novi ligure", "acqui terme",
+        "senigallia", "jesi", "fabriano", "osimo", "fano"
+    ]
+    sigle_1_med = ["al", "an", "at", "bo", "cr", "fc", "lo", "mi", "mo", "mb", "no", "pr", "pv", "pu", "pc", "ra", "re", "rn", "tv", "va"]
+
+    prov_zona_2 = [
+        "arezzo", "ascoli piceno", "avellino", "bari", "barletta", "andria", "trani",
+        "benevento", "campobasso", "chieti", "fermo", "ferrara", "firenze", "foggia",
+        "frosinone", "genova", "gorizia", "imperia", "isernia", "l'aquila", "aquila",
+        "la spezia", "lucca", "macerata", "mantova", "massa", "carrara", "padova",
+        "perugia", "pescara", "pistoia", "prato", "rieti", "rovigo", "savona",
+        "teramo", "trieste", "venezia", "verona",
+        "villafranca di verona", "legnago", "san bonifacio", "bussolengo", "peschiera",
+        "mestre", "chioggia", "san dona di piave", "portogruaro", "jesolo",
+        "cittadella", "abano terme", "este", "monselice", "adria", "monfalcone",
+        "cento", "comacchio", "empoli", "scandicci", "sesto fiorentino", "viareggio",
+        "capannori", "montecatini", "foligno", "citta di castello", "spoleto", "gubbio",
+        "civitanova marche", "san benedetto del tronto", "avezzano", "sulmona",
+        "lanciano", "vasto", "termoli", "cassino", "sora", "altamura", "molfetta",
+        "bitonto", "cerignola", "manfredonia", "san severo", "sanremo", "ventimiglia",
+        "albenga", "rapallo", "chiavari", "sarzana"
+    ]
+    sigle_2 = ["ar", "ap", "av", "ba", "bt", "bn", "cb", "ch", "fm", "fe", "fi", "fg", "fr", "ge", "go", "im", "is", "aq", "sp", "lu", "mc", "mn", "ms", "pd", "pg", "pe", "pt", "po", "ri", "ro", "sv", "te", "ts", "ve", "vr"]
+
+    prov_zona_3 = [
+        "agrigento", "brindisi", "cagliari", "caltanissetta", "carbonia", "iglesias",
+        "caserta", "catania", "catanzaro", "cosenza", "crotone", "enna", "grosseto",
+        "latina", "lecce", "livorno", "matera", "medio campidano", "messina", "napoli",
+        "nuoro", "ogliastra", "olbia", "tempio", "oristano", "palermo", "pisa",
+        "potenza", "ragusa", "reggio calabria", "roma", "salerno", "sassari", "siena",
+        "siracusa", "sud sardegna", "taranto", "terni", "trapani", "vibo valentia", "viterbo",
+        "guidonia", "fiumicino", "pomezia", "tivoli", "anzio", "velletri", "civitavecchia",
+        "aprilia", "terracina", "formia", "giugliano", "torre del greco", "pozzuoli",
+        "castellammare", "aversa", "battipaglia", "scafati", "cava de' tirreni",
+        "pontedera", "cascina", "piombino", "follonica", "poggibonsi", "orvieto",
+        "narni", "alghero", "quartu sant'elena", "marsala", "gela", "vittoria",
+        "modica", "bagheria", "acireale", "paterno", "misterbianco", "barcellona pozzo di gotto",
+        "milazzo", "lamezia terme", "rende", "corigliano", "rossano"
+    ]
+    sigle_3 = ["ag", "br", "ca", "cl", "ci", "ce", "ct", "cz", "cs", "kr", "en", "gr", "lt", "le", "li", "mt", "vs", "me", "na", "nu", "og", "ot", "or", "pa", "pi", "pz", "rg", "rc", "rm", "sa", "ss", "si", "sr", "su", "ta", "tr", "tp", "vv", "vt"]
+
+    tokens = set(re.findall(r"[a-zàèéìòù']+", testo))
+    sigle_parentesi = set(re.findall(r"\(([a-z]{2})\)", f" {comune} {luogo_rilevato} ".lower()))
+
+    zona_neve = None
+    if any(k in testo for k in prov_zona_1_alpina) or (tokens & set(sigle_1_alpina)) or (sigle_parentesi & set(sigle_1_alpina)):
+        zona_neve = "Zona I - Alpina"
+    elif any(k in testo for k in prov_zona_1_med) or (tokens & set(sigle_1_med)) or (sigle_parentesi & set(sigle_1_med)):
+        zona_neve = "Zona I - Mediterranea"
+    elif any(k in testo for k in prov_zona_2) or (tokens & set(sigle_2)) or (sigle_parentesi & set(sigle_2)):
+        zona_neve = "Zona II"
+    elif any(k in testo for k in prov_zona_3) or (tokens & set(sigle_3)) or (sigle_parentesi & set(sigle_3)):
+        zona_neve = "Zona III"
+    else:
+        if qsk_fallback >= 1.45:
+            zona_neve = "Zona I - Alpina"
+        elif qsk_fallback >= 0.95:
+            zona_neve = "Zona II"
+        else:
+            zona_neve = "Zona III"
+
+    a_s = max(0.0, float(quota_slm))
+    if zona_neve == "Zona I - Alpina":
+        q_sk = 1.50 if a_s <= 200.0 else 1.39 * (1.0 + (a_s / 728.0) ** 2)
+    elif zona_neve == "Zona I - Mediterranea":
+        q_sk = 1.50 if a_s <= 200.0 else 1.35 * (1.0 + (a_s / 602.0) ** 2)
+    elif zona_neve == "Zona II":
+        q_sk = 1.00 if a_s <= 200.0 else 0.85 * (1.0 + (a_s / 481.0) ** 2)
+    else:
+        q_sk = 0.60 if a_s <= 200.0 else 0.51 * (1.0 + (a_s / 481.0) ** 2)
+
+    return round(q_sk, 2), zona_neve
+
+
+_orig_estrai_parametri_ntc = estrai_parametri_ntc_da_coordinate_e_comune
+
+def estrai_parametri_ntc_da_coordinate_e_comune(lat, lon, comune, quota_manuale=None):
+    luogo_str, qsk_orig, zona_vento, press_vento_str, zona_sismica, _ = _orig_estrai_parametri_ntc(lat, lon, comune)
+    if quota_manuale is None:
+        quota_eff = float(st.session_state.get("quota_cantiere_ui", 250.0))
+    else:
+        quota_eff = float(quota_manuale)
+
+    qsk_calcolato, zona_neve = calcola_qsk_ntc_da_comune_e_quota(comune, quota_eff, luogo_str, qsk_orig)
+    luogo_base = luogo_str.split(" | Quota:")[0]
+    luogo_aggiornato = f"{luogo_base} | Quota: {quota_eff:.0f} m s.l.m. ({zona_neve})"
+    return luogo_aggiornato, qsk_calcolato, zona_vento, press_vento_str, zona_sismica, quota_eff
+
 # --- INIZIO APPLICAZIONE STREAMLIT ---
 
 st.set_page_config(page_title="Predimensionamento Strutturale NTC 2018", layout="wide")
@@ -2080,18 +2231,63 @@ with tab_principale:
 
     testo_commerciale = st.text_area("Incolla qui le note del progetto o il capitolato:", height=100, value="", key="testo_commerciale")
 
-    st.markdown("### 📍 Localizzazione Cantiere (Google Maps e Comune)")
-    col_loc1, col_loc2 = st.columns([2, 1])
+    st.markdown("### 📍 Localizzazione Cantiere (Google Maps, Comune e Quota Altimetrica)")
+    col_loc1, col_loc2, col_loc3 = st.columns([2, 1, 1])
     with col_loc1:
         maps_url_ui = st.text_input("Incolla il link di Google Maps del cantiere:", value="", key="maps_url_ui")
     with col_loc2:
         _, _, luogo_estratto_url = estrai_dati_da_url_maps(maps_url_ui)
         comune_cantiere_ui = st.text_input("Comune di installazione", value=luogo_estratto_url, key="comune_cantiere_ui")
+    with col_loc3:
+        quota_cantiere_ui = st.number_input("Quota altimetrica s.l.m. (m)", min_value=0.0, max_value=4500.0, value=250.0, step=10.0, key="quota_cantiere_ui")
 
     st.markdown("### 📐 Dimensioni Geometriche dell'Edificio (Modificabili)")
     col_dim1, col_dim2, col_dim3, col_dim4, col_dim5 = st.columns(5)
-    with col_dim1: lunghezza_edificio_ui = st.number_input("Lunghezza Edificio (m)", min_value=0.0, value=25.0, step=1.0, format="%.1f", key="lunghezza_edificio_ui")
-    with col_dim2: interasse_portali_ui = st.number_input("Interasse Portali (m)", min_value=0.0, value=5.0, step=0.5, format="%.2f", key="interasse_portali_ui")
+st.markdown("#### 📐 Campate Longitudinali e Sbalzi Arcarecci in Testata")
+    col_cap_c1, col_cap_c2, col_cap_c3 = st.columns(3)
+    with col_cap_c1:
+        num_campate_cap = st.number_input("Numero campate (tra i portali)", min_value=1, max_value=30, value=5, step=1, key="num_campate_cap")
+    with col_cap_c2:
+        sbalzo_arc_sx = st.number_input("Sbalzo arcarecci testata Sx (m)", min_value=0.0, max_value=6.0, value=0.0, step=0.1, format="%.2f", key="sbalzo_arc_sx")
+    with col_cap_c3:
+        sbalzo_arc_dx = st.number_input("Sbalzo arcarecci testata Dx (m)", min_value=0.0, max_value=6.0, value=0.0, step=0.1, format="%.2f", key="sbalzo_arc_dx")
+
+    luci_campate_cap = []
+    n_camp_cap_int = int(num_campate_cap)
+    for riga_cap in range(0, n_camp_cap_int, 3):
+        cols_cap_r = st.columns(3)
+        for offset_cap in range(3):
+            idx_c = riga_cap + offset_cap
+            if idx_c < n_camp_cap_int:
+                with cols_cap_r[offset_cap]:
+                    val_lc = st.number_input(
+                        f"Luce Campata {idx_c + 1} (m)",
+                        min_value=1.0,
+                        max_value=20.0,
+                        value=5.0,
+                        step=0.1,
+                        format="%.2f",
+                        key=f"luce_campata_cap_{idx_c + 1}"
+                    )
+                    luci_campate_cap.append(val_lc)
+
+    lunghezza_portali = sum(luci_campate_cap)
+    lunghezza_edificio = lunghezza_portali + sbalzo_arc_sx + sbalzo_arc_dx
+
+    # Fascia d'influenza massima sui portali (interni e di testata con sbalzi)
+    fasce_portali = [luci_campate_cap[0] / 2.0 + sbalzo_arc_sx]
+    for i_p in range(len(luci_campate_cap) - 1):
+        fasce_portali.append((luci_campate_cap[i_p] + luci_campate_cap[i_p + 1]) / 2.0)
+    fasce_portali.append(luci_campate_cap[-1] / 2.0 + sbalzo_arc_dx)
+
+    interasse_portali = max(fasce_portali)
+    luce_arcarecci_gov = max(max(luci_campate_cap), 2.0 * max(sbalzo_arc_sx, sbalzo_arc_dx))
+
+    st.info(
+        f"**Riepilogo Longitudinale:** {n_camp_cap_int} campate [{' + '.join(f'{l:.2f}' for l in luci_campate_cap)} m] = **{lunghezza_portali:.2f} m** tra portali di testata | "
+        f"Sbalzi testata: Sx **{sbalzo_arc_sx:.2f} m** / Dx **{sbalzo_arc_dx:.2f} m** | "
+        f"Lunghezza totale copertura = **{lunghezza_edificio:.2f} m** (Luce gov. arcarecci = **{luce_arcarecci_gov:.2f} m**)"
+    )
     with col_dim3: luce_totale_ui = st.number_input("Luce Totale / Larghezza (m)", min_value=0.0, value=39.6, step=0.1, format="%.2f", key="luce_totale_ui")
     with col_dim4: altezza_gronda_ui = st.number_input("Altezza Gronda (m)", min_value=0.0, value=9.0, step=0.5, format="%.1f", key="altezza_gronda_ui")
     with col_dim5: inclinazione_gradi_ui = st.number_input("Inclinazione Falda (°)", min_value=1.0, max_value=45.0, value=10.0, step=0.5, format="%.1f", key="inclinazione_gradi_ui")
@@ -2190,7 +2386,13 @@ with tab_principale:
                 altezza_colmo_calc = altezza_gronda_ui + (luce_totale_ui / 2.0) * math.tan(angolo_rad)
             
             dati_base = {
-                'lunghezza_edificio': lunghezza_edificio_ui, 'interasse_portali': interasse_portali_ui,
+                'lunghezza_edificio': lunghezza_edificio,
+                'lunghezza_portali': lunghezza_portali,
+                'interasse_portali': interasse_portali,
+                'luci_campate': luci_campate_cap,
+                'sbalzo_arcarecci_sx': sbalzo_arc_sx,
+                'sbalzo_arcarecci_dx': sbalzo_arc_dx,
+                'luce_arcarecci_gov': luce_arcarecci_gov,
                 'luce_totale': luce_totale_ui, 'altezza_gronda': altezza_gronda_ui,
                 'inclinazione_gradi': inclinazione_gradi_ui, 'altezza_colmo': altezza_colmo_calc,
                 'num_campate': num_campate_calc,
@@ -2204,6 +2406,7 @@ with tab_principale:
                 'qsk_manuale': qsk_manuale_ui, 'vento_manuale': vento_manuale_ui,
                 'tipo_ostacolo_neve': tipo_ostacolo_neve, 'h_ostacolo_neve': h_ostacolo_neve,
                 'latitudine': lat_estratta, 'longitudine': lon_estratta, 'comune': comune_finale,
+                'quota_altimetrica': quota_cantiere_ui,
                 'classe_fuoco': classe_fuoco_ui,
                 'classe_servizio': classe_servizio_ui
             }
@@ -2521,13 +2724,15 @@ with tab_xlam:
     st.header("Modulo Dimensionamento Solai in XLAM (NTC 2018)")
     st.markdown("Il dimensionamento considera la gamma stratigrafica tipica per pannelli CLT da solaio a marchio **Stora Enso** (pannelli C a 3, 5, 7 e 8 strati).")
     
-    st.markdown("### 📍 Localizzazione Cantiere Solaio (Google Maps e Comune)")
-    col_x_loc1, col_x_loc2 = st.columns([2, 1])
+    st.markdown("### 📍 Localizzazione Cantiere Solaio (Google Maps, Comune e Quota Altimetrica)")
+    col_x_loc1, col_x_loc2, col_x_loc3 = st.columns([2, 1, 1])
     with col_x_loc1:
         maps_url_xlam = st.text_input("Incolla il link di Google Maps del cantiere (Solaio):", value="", key="maps_url_xlam")
     with col_x_loc2:
         _, _, luogo_estratto_xlam = estrai_dati_da_url_maps(maps_url_xlam)
         comune_xlam = st.text_input("Comune di installazione (Solaio)", value=luogo_estratto_xlam, key="comune_xlam")
+    with col_x_loc3:
+        quota_xlam_ui = st.number_input("Quota altimetrica s.l.m. (m)", min_value=0.0, max_value=4500.0, value=250.0, step=10.0, key="quota_xlam_ui")
 
     st.markdown("---")
     
@@ -2586,7 +2791,7 @@ with tab_xlam:
     if btn_calc_xlam:
         lat_xlam, lon_xlam, place_xlam = estrai_dati_da_url_maps(maps_url_xlam)
         comune_finale_xlam = comune_xlam if comune_xlam else place_xlam
-        luogo_str_xlam, qsk_xlam, zona_vento_xlam, press_vento_str_xlam, zona_sismica_xlam, alt_xlam = estrai_parametri_ntc_da_coordinate_e_comune(lat_xlam, lon_xlam, comune_finale_xlam)
+        luogo_str_xlam, qsk_xlam, zona_vento_xlam, press_vento_str_xlam, zona_sismica_xlam, alt_xlam = estrai_parametri_ntc_da_coordinate_e_comune(lat_xlam, lon_xlam, comune_finale_xlam, quota_manuale=quota_xlam_ui)
         
         neve_base_xlam = qs_k_xlam if qs_k_xlam > 0.0 else qsk_xlam
         g2_totale = df_g2["Carico [kN/m²]"].fillna(0.0).sum()
@@ -2809,13 +3014,15 @@ with tab_pf:
     st.header("Modulo Dimensionamento Solai Platform Frame (NTC 2018)")
     st.markdown("Dimensionamento orditura a travetti in legno (Massiccio KVH C24 o Lamellare GL24h) secondo **NTC 2018 / EN 1995-1-1** e resistenza al fuoco **EN 1995-1-2** (esposizione su 3 lati).")
 
-    st.markdown("### 📍 Localizzazione Cantiere Solaio (Google Maps e Comune)")
-    col_pf_loc1, col_pf_loc2 = st.columns([2, 1])
+    st.markdown("### 📍 Localizzazione Cantiere Solaio (Google Maps, Comune e Quota Altimetrica)")
+    col_pf_loc1, col_pf_loc2, col_pf_loc3 = st.columns([2, 1, 1])
     with col_pf_loc1:
         maps_url_pf = st.text_input("Incolla il link di Google Maps del cantiere (Platform Frame):", value="", key="maps_url_pf")
     with col_pf_loc2:
         _, _, luogo_estratto_pf = estrai_dati_da_url_maps(maps_url_pf)
         comune_pf = st.text_input("Comune di installazione (Platform Frame)", value=luogo_estratto_pf, key="comune_pf")
+    with col_pf_loc3:
+        quota_pf_ui = st.number_input("Quota altimetrica s.l.m. (m)", min_value=0.0, max_value=4500.0, value=250.0, step=10.0, key="quota_pf_ui")
 
     st.markdown("---")
 
@@ -2887,7 +3094,7 @@ with tab_pf:
     if btn_calc_pf:
         lat_pf, lon_pf, place_pf = estrai_dati_da_url_maps(maps_url_pf)
         comune_finale_pf = comune_pf if comune_pf else place_pf
-        luogo_str_pf, qsk_pf, zona_vento_pf, press_vento_str_pf, zona_sismica_pf, alt_pf = estrai_parametri_ntc_da_coordinate_e_comune(lat_pf, lon_pf, comune_finale_pf)
+        luogo_str_pf, qsk_pf, zona_vento_pf, press_vento_str_pf, zona_sismica_pf, alt_pf = estrai_parametri_ntc_da_coordinate_e_comune(lat_pf, lon_pf, comune_finale_pf, quota_manuale=quota_pf_ui)
 
         neve_base_pf = qs_k_pf if qs_k_pf > 0.0 else qsk_pf
         g2_totale_pf = df_g2_pf["Carico [kN/m²]"].fillna(0.0).sum()
@@ -3464,13 +3671,15 @@ with tab_carport:
     
     st.info(f"Tipologia Selezionata: **{mod_data['tipo']}** | Forma Base: **{mod_data['forma']}**")
 
-    st.markdown("### 📍 Localizzazione Cantiere Carport (Google Maps e Comune)")
-    col_c_loc1, col_c_loc2 = st.columns([2, 1])
+    st.markdown("### 📍 Localizzazione Cantiere Carport (Google Maps, Comune e Quota Altimetrica)")
+    col_c_loc1, col_c_loc2, col_c_loc3 = st.columns([2, 1, 1])
     with col_c_loc1:
         maps_url_cp = st.text_input("Incolla il link di Google Maps del cantiere (Carport):", value="", key="maps_url_cp")
     with col_c_loc2:
         _, _, luogo_estratto_cp = estrai_dati_da_url_maps(maps_url_cp)
         comune_cp = st.text_input("Comune di installazione (Carport)", value=luogo_estratto_cp, key="comune_cp")
+    with col_c_loc3:
+        quota_cp_ui = st.number_input("Quota altimetrica s.l.m. (m)", min_value=0.0, max_value=4500.0, value=250.0, step=10.0, key="quota_cp_ui")
 
     col_g_c1, col_g_c2, col_g_c3 = st.columns(3)
     with col_g_c1:
@@ -3510,7 +3719,7 @@ with tab_carport:
     if btn_calc_carport:
         lat_cp, lon_cp, place_cp = estrai_dati_da_url_maps(maps_url_cp)
         comune_finale_cp = comune_cp if comune_cp else place_cp
-        luogo_str_cp, qsk_cp, zona_vento_cp, press_vento_str_cp, zona_sismica_cp, alt_cp = estrai_parametri_ntc_da_coordinate_e_comune(lat_cp, lon_cp, comune_finale_cp)
+        luogo_str_cp, qsk_cp, zona_vento_cp, press_vento_str_cp, zona_sismica_cp, alt_cp = estrai_parametri_ntc_da_coordinate_e_comune(lat_cp, lon_cp, comune_finale_cp, quota_manuale=quota_cp_ui)
         
         pressione_vento_cp_val = float(press_vento_str_cp.split()[0])
         neve_effettiva = neve_carport if neve_carport > 0.0 else qsk_cp
