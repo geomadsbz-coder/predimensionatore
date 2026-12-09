@@ -2170,8 +2170,8 @@ def calcola_posizione_controventi(dati):
     """
     Calcola gli indici ottimali delle campate da controventare (falda e parete)
     in base a:
-    1. Azioni orizzontali longitudinali NTC 2018 (vento su timpano, sisma, imperfezioni)
-    2. Instabilità a compressione degli arcarecci puntoni (passo max tra controventi)
+    1. Quota parte delle azioni orizzontali longitudinali trasferite in copertura (NTC 2018)
+    2. Instabilità a compressione degli arcarecci puntoni (passo max <= 25 m tra controventi)
     3. Limitazione delle coazioni termiche per edifici lunghi (L > 32 m)
     4. Inclinazione ottimale delle diagonali (30° <= alpha <= 60°)
     """
@@ -2192,26 +2192,27 @@ def calcola_posizione_controventi(dati):
     tipo_cop = str(dati.get('tipo_copertura', 'Bi-falda'))
     q_sk = float(dati.get('qsk', 1.50))
 
-    # 1. Area esposta al vento longitudinale (timpano)
+    # 1. Area esposta del timpano e quota trasferita in gronda/copertura (55% superiore; 45% va diretto a terra)
     if tipo_cop == "Mono-falda":
         A_timpano = B * 0.5 * (H_g + H_c)
     else:
         A_timpano = B * H_g + 0.5 * B * max(0.0, H_c - H_g)
+    A_timpano_copertura = 0.55 * A_timpano
 
     # Pressione vento (da stringa es. "0.82 kN/mq" o default 0.80)
     press_str = str(dati.get('pressione_vento', '0.80'))
     m_v = re.search(r"([0-9]+(?:\.[0-9]+)?)", press_str)
     q_vento = float(m_v.group(1)) if m_v else 0.80
 
-    # Spinta vento longitudinale SLU (sopravento +0.8 + sottovento -0.5 = 1.30, gamma_Q = 1.5)
-    F_vento_Ed = 1.5 * q_vento * 1.30 * A_timpano
+    # Spinta vento longitudinale SLU in copertura (cp_netto = 1.05, gamma_Q = 1.5)
+    F_vento_Ed = 1.5 * q_vento * 1.05 * A_timpano_copertura
 
-    # Imperfezioni geometriche globali (NTC 2018 / EC5: phi = 1/200 dei carichi verticali)
+    # Imperfezioni geometriche globali (NTC 2018 / EC5: phi = 1/200 dei carichi verticali di copertura)
     g_cop_stima = 0.65 + float(dati.get('carico_aggiuntivo', 0.0))
     N_vert_Ed = (1.3 * g_cop_stima + 1.5 * q_sk) * B * L_portali
     F_imp_Ed = 0.005 * N_vert_Ed
 
-    # Azione sismica longitudinale
+    # Azione sismica longitudinale (massa copertura + metà superiore tamponamenti)
     zona_sism = str(dati.get('zona_sismica', 'Zona 3'))
     if "Zona 1" in zona_sism:
         coeff_sism = 0.22
@@ -2222,18 +2223,18 @@ def calcola_posizione_controventi(dati):
     else:
         coeff_sism = 0.04
 
-    W_sism = (g_cop_stima + 0.2 * q_sk) * B * L_portali + 0.35 * 2.0 * (B + L_portali) * H_g
+    W_sism = (g_cop_stima + 0.2 * q_sk) * B * L_portali + 0.35 * 0.5 * 2.0 * (B + L_portali) * H_g
     F_sisma_Ed = coeff_sism * W_sism
 
     F_Ed_long = max(F_vento_Ed + F_imp_Ed, F_sisma_Ed)
 
-    # 2. Resistenza a taglio di 1 campata controventata completa (2 pareti + falda)
+    # 2. Resistenza a taglio di 1 campata controventata industriale completa (2 pareti con tiranti/diagonali + falda)
     cat_strutt = str(dati.get('categoria_struttura', ''))
-    V_Rd_campata = 85.0 if "Acciaio" in cat_strutt else 55.0  # kN per campata controventata
+    V_Rd_campata = 280.0 if "Acciaio" in cat_strutt else 180.0  # kN totali per campata controventata (90-140 kN/parete)
 
     n_forza = max(1, math.ceil(F_Ed_long / V_Rd_campata))
-    # Passo massimo tra campate controventate per evitare instabilità arcarecci puntoni (~18-20 m)
-    n_passo = max(1, math.ceil(L_portali / 20.0))
+    # Passo massimo tra campate controventate per limitare la lunghezza libera d'inflessione degli arcarecci puntoni (~25 m)
+    n_passo = max(1, math.ceil(L_portali / 25.0))
 
     if n == 1:
         n_req = 1
@@ -2260,7 +2261,6 @@ def calcola_posizione_controventi(dati):
     criterio_testo = ""
 
     if n_req == 1:
-        # Singola campata: sceglie quella più baricentrica compatibilmente con l'angolo diagonale
         mid_L = 0.5 * L_portali
         best_i = min(range(n), key=lambda i: abs(y_centri[i] - mid_L) - 0.15 * _score_campata(i))
         indici_scelti = [best_i]
@@ -2268,26 +2268,23 @@ def calcola_posizione_controventi(dati):
 
     elif n_req == 2:
         if L_portali > 32.0 and n >= 4:
-            # Edificio lungo: rientra di 1 campata dalle testate per evitare coazioni termiche
-            cand_sx = [0, 1] if luci[0] >= 2.5 else [1]
-            cand_dx = [n - 1, n - 2] if luci[n - 1] >= 2.5 else [n - 2]
-            i_sx = max([1], key=_score_campata)[0] if n >= 4 else 0
-            i_dx = max([n - 2], key=_score_campata)[0] if n >= 4 else n - 1
+            # Edificio lungo: rientra di 1 campata dalle testate per svincolare la dilatazione termica
+            i_sx = 1
+            i_dx = n - 2
             indici_scelti = sorted(list({i_sx, i_dx}))
             criterio_testo = f"2 campate interne simmetriche per svincolo dilatazione termica (L={L_portali:.1f}m > 32m; F_Ed,long={F_Ed_long:.1f} kN)"
         else:
-            # Edificio corto/medio: testate (o adiacente se la campata di testata ha geometria sfavorevole)
+            # Edificio corto/medio: campate di estremità per massima rigidezza torsionale
             cand_sx = [0, 1] if n >= 3 else [0]
             cand_dx = [n - 1, n - 2] if n >= 3 else [n - 1]
-            i_sx = 0 if _score_campata(0) >= _score_campata(cand_sx[-1]) - 12.0 else cand_sx[-1]
-            i_dx = (n - 1) if _score_campata(n - 1) >= _score_campata(cand_dx[-1]) - 12.0 else cand_dx[-1]
+            i_sx = 0 if _score_campata(0) >= _score_campata(cand_sx[-1]) - 15.0 else cand_sx[-1]
+            i_dx = (n - 1) if _score_campata(n - 1) >= _score_campata(cand_dx[-1]) - 15.0 else cand_dx[-1]
             if i_sx == i_dx:
                 i_sx, i_dx = 0, n - 1
             indici_scelti = sorted(list({i_sx, i_dx}))
             criterio_testo = f"2 campate alle estremità per massima rigidezza torsionale (F_Ed,long={F_Ed_long:.1f} kN; L={L_portali:.1f}m)"
 
     else:
-        # Distribuzione multipla regolare lungo le n_req fasce longitudinali
         margin = luci[0] if (L_portali > 36.0 and n >= n_req + 2) else 0.0
         L_eff = max(1.0, L_portali - 2.0 * margin)
         scelti = set()
