@@ -1146,9 +1146,11 @@ def genera_modello_3d(dati):
                 x_right = luce_totale - x_val
                 fig.add_trace(go.Scatter3d(x=[x_right, x_right], y=[y_arc_start, y_arc_end], z=[z_val, z_val], mode='lines', line=dict(color='gray', width=2, dash='dot'), showlegend=False))
 
-    raw_indici = dati.get('campate_controventi_indici', [0, num_campate - 1])
-    if isinstance(raw_indici, list): campate_controventi = [int(i) for i in raw_indici if isinstance(i, (int, float))]
-    else: campate_controventi = [0, num_campate - 1]
+    raw_indici = dati.get('campate_controventi_indici', None)
+    if isinstance(raw_indici, list) and len(raw_indici) > 0:
+        campate_controventi = [int(i) for i in raw_indici if isinstance(i, (int, float)) and 0 <= int(i) < num_campate]
+    else:
+        campate_controventi, _, _, _ = calcola_posizione_controventi(dati)
 
     for idx in campate_controventi:
         if 0 <= idx < num_campate:
@@ -1716,7 +1718,16 @@ def genera_dxf_edificio(dati, distinta):
                 (xp + 0.2, y + 0.2), (xp - 0.2, y + 0.2),
                 (xp - 0.2, y - 0.2)
             ], dxfattribs={'color': 5})
-            
+    # Disegno simbolico delle campate controventate calcolate (croci di Sant'Andrea in pianta)
+    campate_contr_dxf = dati.get('campate_controventi_indici', None)
+    if not isinstance(campate_contr_dxf, list) or len(campate_contr_dxf) == 0:
+        campate_contr_dxf, _, _, _ = calcola_posizione_controventi(dati)
+    for idx_cc in campate_contr_dxf:
+        if 0 <= int(idx_cc) < len(y_portali_dxf) - 1:
+            y1_c = y_portali_dxf[int(idx_cc)]
+            y2_c = y_portali_dxf[int(idx_cc) + 1]
+            msp.add_line((0, y1_c), (B, y2_c), dxfattribs={'color': 3})
+            msp.add_line((B, y1_c), (0, y2_c), dxfattribs={'color': 3})        
     # Sezione trasversale (spostata a destra di B + 10m)
     x_off = B + 10.0
     msp.add_line((x_off - 2.0, 0), (x_off + B + 2.0, 0), dxfattribs={'color': 8})
@@ -2155,7 +2166,141 @@ def estrai_parametri_ntc_da_coordinate_e_comune(lat, lon, comune, quota_manuale=
     luogo_base = luogo_str.split(" | Quota:")[0]
     luogo_aggiornato = f"{luogo_base} | Quota: {quota_eff:.0f} m s.l.m. ({zona_neve})"
     return luogo_aggiornato, qsk_calcolato, zona_vento, press_vento_str, zona_sismica, quota_eff
+def calcola_posizione_controventi(dati):
+    """
+    Calcola gli indici ottimali delle campate da controventare (falda e parete)
+    in base a:
+    1. Azioni orizzontali longitudinali NTC 2018 (vento su timpano, sisma, imperfezioni)
+    2. Instabilità a compressione degli arcarecci puntoni (passo max tra controventi)
+    3. Limitazione delle coazioni termiche per edifici lunghi (L > 32 m)
+    4. Inclinazione ottimale delle diagonali (30° <= alpha <= 60°)
+    """
+    luci_raw = dati.get('luci_campate', [])
+    if luci_raw and len(luci_raw) > 0:
+        luci = [float(x) for x in luci_raw]
+    else:
+        L_ed = float(dati.get('lunghezza_portali', dati.get('lunghezza_edificio', 20.0)))
+        i_p = max(1.0, float(dati.get('interasse_portali', 5.0)))
+        n_est = max(1, int(round(L_ed / i_p)))
+        luci = [L_ed / n_est] * n_est
 
+    n = len(luci)
+    L_portali = sum(luci)
+    B = float(dati.get('luce_totale', 15.0))
+    H_g = float(dati.get('altezza_gronda', 5.0))
+    H_c = float(dati.get('altezza_colmo', H_g + 1.0))
+    tipo_cop = str(dati.get('tipo_copertura', 'Bi-falda'))
+    q_sk = float(dati.get('qsk', 1.50))
+
+    # 1. Area esposta al vento longitudinale (timpano)
+    if tipo_cop == "Mono-falda":
+        A_timpano = B * 0.5 * (H_g + H_c)
+    else:
+        A_timpano = B * H_g + 0.5 * B * max(0.0, H_c - H_g)
+
+    # Pressione vento (da stringa es. "0.82 kN/mq" o default 0.80)
+    press_str = str(dati.get('pressione_vento', '0.80'))
+    m_v = re.search(r"([0-9]+(?:\.[0-9]+)?)", press_str)
+    q_vento = float(m_v.group(1)) if m_v else 0.80
+
+    # Spinta vento longitudinale SLU (sopravento +0.8 + sottovento -0.5 = 1.30, gamma_Q = 1.5)
+    F_vento_Ed = 1.5 * q_vento * 1.30 * A_timpano
+
+    # Imperfezioni geometriche globali (NTC 2018 / EC5: phi = 1/200 dei carichi verticali)
+    g_cop_stima = 0.65 + float(dati.get('carico_aggiuntivo', 0.0))
+    N_vert_Ed = (1.3 * g_cop_stima + 1.5 * q_sk) * B * L_portali
+    F_imp_Ed = 0.005 * N_vert_Ed
+
+    # Azione sismica longitudinale
+    zona_sism = str(dati.get('zona_sismica', 'Zona 3'))
+    if "Zona 1" in zona_sism:
+        coeff_sism = 0.22
+    elif "Zona 2" in zona_sism:
+        coeff_sism = 0.15
+    elif "Zona 3" in zona_sism:
+        coeff_sism = 0.08
+    else:
+        coeff_sism = 0.04
+
+    W_sism = (g_cop_stima + 0.2 * q_sk) * B * L_portali + 0.35 * 2.0 * (B + L_portali) * H_g
+    F_sisma_Ed = coeff_sism * W_sism
+
+    F_Ed_long = max(F_vento_Ed + F_imp_Ed, F_sisma_Ed)
+
+    # 2. Resistenza a taglio di 1 campata controventata completa (2 pareti + falda)
+    cat_strutt = str(dati.get('categoria_struttura', ''))
+    V_Rd_campata = 85.0 if "Acciaio" in cat_strutt else 55.0  # kN per campata controventata
+
+    n_forza = max(1, math.ceil(F_Ed_long / V_Rd_campata))
+    # Passo massimo tra campate controventate per evitare instabilità arcarecci puntoni (~18-20 m)
+    n_passo = max(1, math.ceil(L_portali / 20.0))
+
+    if n == 1:
+        n_req = 1
+    elif L_portali <= 12.0 and n_forza == 1:
+        n_req = 1
+    else:
+        n_req = min(n, max(2, n_forza, n_passo))
+
+    # Punteggio geometrico di ogni campata in base all'angolo ottimale della diagonale (45° ideale)
+    def _score_campata(idx_c):
+        ang = math.degrees(math.atan2(H_g, max(0.5, luci[idx_c])))
+        penalita_angolo = abs(ang - 45.0)
+        if ang < 25.0 or ang > 68.0:
+            penalita_angolo += 40.0
+        return -penalita_angolo
+
+    y_centri = []
+    curr = 0.0
+    for lc in luci:
+        y_centri.append(curr + 0.5 * lc)
+        curr += lc
+
+    indici_scelti = []
+    criterio_testo = ""
+
+    if n_req == 1:
+        # Singola campata: sceglie quella più baricentrica compatibilmente con l'angolo diagonale
+        mid_L = 0.5 * L_portali
+        best_i = min(range(n), key=lambda i: abs(y_centri[i] - mid_L) - 0.15 * _score_campata(i))
+        indici_scelti = [best_i]
+        criterio_testo = f"1 campata centrale (F_Ed,long={F_Ed_long:.1f} kN <= V_Rd={V_Rd_campata:.0f} kN; L={L_portali:.1f}m <= 12m)"
+
+    elif n_req == 2:
+        if L_portali > 32.0 and n >= 4:
+            # Edificio lungo: rientra di 1 campata dalle testate per evitare coazioni termiche
+            cand_sx = [0, 1] if luci[0] >= 2.5 else [1]
+            cand_dx = [n - 1, n - 2] if luci[n - 1] >= 2.5 else [n - 2]
+            i_sx = max([1], key=_score_campata)[0] if n >= 4 else 0
+            i_dx = max([n - 2], key=_score_campata)[0] if n >= 4 else n - 1
+            indici_scelti = sorted(list({i_sx, i_dx}))
+            criterio_testo = f"2 campate interne simmetriche per svincolo dilatazione termica (L={L_portali:.1f}m > 32m; F_Ed,long={F_Ed_long:.1f} kN)"
+        else:
+            # Edificio corto/medio: testate (o adiacente se la campata di testata ha geometria sfavorevole)
+            cand_sx = [0, 1] if n >= 3 else [0]
+            cand_dx = [n - 1, n - 2] if n >= 3 else [n - 1]
+            i_sx = 0 if _score_campata(0) >= _score_campata(cand_sx[-1]) - 12.0 else cand_sx[-1]
+            i_dx = (n - 1) if _score_campata(n - 1) >= _score_campata(cand_dx[-1]) - 12.0 else cand_dx[-1]
+            if i_sx == i_dx:
+                i_sx, i_dx = 0, n - 1
+            indici_scelti = sorted(list({i_sx, i_dx}))
+            criterio_testo = f"2 campate alle estremità per massima rigidezza torsionale (F_Ed,long={F_Ed_long:.1f} kN; L={L_portali:.1f}m)"
+
+    else:
+        # Distribuzione multipla regolare lungo le n_req fasce longitudinali
+        margin = luci[0] if (L_portali > 36.0 and n >= n_req + 2) else 0.0
+        L_eff = max(1.0, L_portali - 2.0 * margin)
+        scelti = set()
+        for k_z in range(n_req):
+            y_target = margin + L_eff * (k_z + 0.5) / n_req
+            candidati = [i for i in range(n) if i not in scelti]
+            if candidati:
+                best_k = min(candidati, key=lambda i: abs(y_centri[i] - y_target) - 0.10 * _score_campata(i))
+                scelti.add(best_k)
+        indici_scelti = sorted(list(scelti))
+        criterio_testo = f"{len(indici_scelti)} campate distribuite (F_Ed,long={F_Ed_long:.1f} kN, n_forza={n_forza}, n_passo={n_passo})"
+
+    return indici_scelti, F_Ed_long, V_Rd_campata, criterio_testo
 # --- INIZIO APPLICAZIONE STREAMLIT ---
 
 st.set_page_config(page_title="Predimensionamento Strutturale NTC 2018", layout="wide")
@@ -2629,6 +2774,16 @@ with tab_principale:
                     dati['logistica'] = calcola_logistica_trasporti(dati, dati['distinta'])
                     st.session_state['dati_ultimi'] = dati
                     st.success("Calcolo strutturale e piano logistico completati con successo!")
+                    indici_contr_calc, f_ed_long_calc, v_rd_contr_calc, motivo_contr_calc = calcola_posizione_controventi(dati)
+                    dati['campate_controventi_indici'] = indici_contr_calc
+                    dati['motivo_controventi'] = motivo_contr_calc
+                    st.session_state['dati_ultimi'] = dati
+                    campate_leggibili = ", ".join(f"Campata {i + 1}" for i in indici_contr_calc)
+                    st.info(
+                    f"🛡️ **Stabilizzazione Longitudinale Calcolata ({len(indici_contr_calc)} campate controventate: {campate_leggibili}):**  \n"
+                    f"Spinta orizzontale di progetto $F_{{Ed,long}} = {f_ed_long_calc:.1f}\\text{{ kN}}$ | "
+                    f"Capacità singola campata controventata $V_{{Rd}} = {v_rd_contr_calc:.0f}\\text{{ kN}}$ — *{motivo_contr_calc}*"
+                )        
             else:
                 if not api_key:
                     st.error("Inserisci prima l'API Key di Google nella barra laterale!")
