@@ -1420,39 +1420,85 @@ def genera_modello_3d(dati):
                     b=b_arc, h=h_arc, forma=forma_arc, up_hint=(0.0, 0.0, 1.0), allineamento=allin_arc
                 )
 
-    # 4. Controventi di falda e di parete nelle campate calcolate (sezione reale)
+    # 4. Controventi di falda e di parete nelle campate calcolate (geometria reale su nodi arcarecci/travi)
     raw_indici = dati.get('campate_controventi_indici', None)
     if isinstance(raw_indici, list) and len(raw_indici) > 0:
         campate_controventi = [int(i) for i in raw_indici if isinstance(i, (int, float)) and 0 <= int(i) < num_campate]
     else:
         campate_controventi, _, _, _ = calcola_posizione_controventi(dati)
 
-    b_c_par, h_c_par = (0.04, 0.04) if is_acciaio else (0.12, 0.12)
-    b_c_cop, h_c_cop = (0.035, 0.035) if is_acciaio else (0.10, 0.10)
+    b_c_par, h_c_par = (0.032, 0.032) if is_acciaio else (0.10, 0.10)
+    b_c_cop, h_c_cop = (0.028, 0.028) if is_acciaio else (0.08, 0.08)
+
+    def _nodi_falda_su_arcarecci(x_nodes_all, x_start, x_end, dy_camp, dz_falda):
+        """Suddivide la falda sui nodi reali degli arcarecci per mantenere diagonali vicine a 45°."""
+        luce_f = abs(x_end - x_start)
+        lung_f = math.hypot(luce_f, dz_falda)
+        n_sub = max(1, int(round(lung_f / max(1.0, dy_camp))))
+        if n_sub == 1 or len(x_nodes_all) < 2:
+            return [x_start, x_end]
+        nodi = [x_start]
+        for k in range(1, n_sub):
+            x_target = x_start + (x_end - x_start) * (k / n_sub)
+            x_snap = min(x_nodes_all, key=lambda xv: abs(xv - x_target))
+            if abs(x_snap - nodi[-1]) > 0.35 and abs(x_end - x_snap) > 0.35:
+                nodi.append(x_snap)
+        nodi.append(x_end)
+        return nodi
 
     for idx in campate_controventi:
         if 0 <= idx < num_campate:
             y1 = y_portali[idx]
             y2 = y_portali[idx + 1]
-            # Parete X = 0
-            mesh_contr_par.aggiungi_asta((0.0, y1, 0.0), (0.0, y2, altezza_gronda), b=b_c_par, h=h_c_par, up_hint=(1.0, 0.0, 0.0))
-            mesh_contr_par.aggiungi_asta((0.0, y2, 0.0), (0.0, y1, altezza_gronda), b=b_c_par, h=h_c_par, up_hint=(1.0, 0.0, 0.0))
-            # Parete X = luce_totale
-            z_top_dx = altezza_colmo if tipo_copertura == "Mono-falda" else altezza_gronda
-            mesh_contr_par.aggiungi_asta((luce_totale, y1, 0.0), (luce_totale, y2, z_top_dx), b=b_c_par, h=h_c_par, up_hint=(1.0, 0.0, 0.0))
-            mesh_contr_par.aggiungi_asta((luce_totale, y2, 0.0), (luce_totale, y1, z_top_dx), b=b_c_par, h=h_c_par, up_hint=(1.0, 0.0, 0.0))
+            dy_c = max(0.5, y2 - y1)
 
-            # Falda di copertura
-            z_falda_offset = -0.5 * h_tr
+            # A) Controventi di parete: dal nodo di base (z=0.05) all'intradosso della trave (altezza_gronda - h_tr)
+            z_bot_par = 0.05
+            z_top_sx = max(z_bot_par + 0.5, altezza_gronda - h_tr)
+            z_top_dx = max(z_bot_par + 0.5, (altezza_colmo if tipo_copertura == "Mono-falda" else altezza_gronda) - h_tr)
+
+            for x_w, z_t in ((0.0, z_top_sx), (luce_totale, z_top_dx)):
+                h_netta = z_t - z_bot_par
+                n_livelli = max(2, int(round(h_netta / dy_c))) if (h_netta / dy_c) > 1.45 else 1
+                z_step = h_netta / n_livelli
+                for lv in range(n_livelli):
+                    za = z_bot_par + lv * z_step
+                    zb = z_bot_par + (lv + 1) * z_step
+                    mesh_contr_par.aggiungi_asta((x_w, y1, za), (x_w, y2, zb), b=b_c_par, h=h_c_par, up_hint=(1.0, 0.0, 0.0))
+                    mesh_contr_par.aggiungi_asta((x_w, y2, za), (x_w, y1, zb), b=b_c_par, h=h_c_par, up_hint=(1.0, 0.0, 0.0))
+                    if lv < n_livelli - 1:
+                        # Rompitratta orizzontale intermedio tra i due specchi sovrapposti
+                        mesh_contr_par.aggiungi_asta((x_w, y1, zb), (x_w, y2, zb), b=b_c_par * 1.25, h=h_c_par * 1.25, up_hint=(0.0, 0.0, 1.0))
+
+            # B) Controventi di copertura: all'estradosso delle travi principali (sotto gli arcarecci), suddivisi sui nodi arcarecci
+            z_offset_estradosso = -0.5 * h_c_cop
             if tipo_copertura == "Mono-falda":
-                mesh_contr_cop.aggiungi_asta((0.0, y1, altezza_gronda + z_falda_offset), (luce_totale, y2, altezza_colmo + z_falda_offset), b=b_c_cop, h=h_c_cop)
-                mesh_contr_cop.aggiungi_asta((luce_totale, y1, altezza_colmo + z_falda_offset), (0.0, y2, altezza_gronda + z_falda_offset), b=b_c_cop, h=h_c_cop)
+                nodi_x = _nodi_falda_su_arcarecci(x_arc_list, 0.0, luce_totale, dy_c, altezza_colmo - altezza_gronda)
+                for j in range(len(nodi_x) - 1):
+                    xa, xb = nodi_x[j], nodi_x[j + 1]
+                    za = altezza_gronda + (altezza_colmo - altezza_gronda) * (xa / luce_totale) + z_offset_estradosso
+                    zb = altezza_gronda + (altezza_colmo - altezza_gronda) * (xb / luce_totale) + z_offset_estradosso
+                    mesh_contr_cop.aggiungi_asta((xa, y1, za), (xb, y2, zb), b=b_c_cop, h=h_c_cop)
+                    mesh_contr_cop.aggiungi_asta((xb, y1, zb), (xa, y2, za), b=b_c_cop, h=h_c_cop)
             else:
                 half_l = luce_totale / 2.0
-                mesh_contr_cop.aggiungi_asta((0.0, y1, altezza_gronda + z_falda_offset), (half_l, y2, altezza_colmo + z_falda_offset), b=b_c_cop, h=h_c_cop)
-                mesh_contr_cop.aggiungi_asta((half_l, y1, altezza_colmo + z_falda_offset), (0.0, y2, altezza_gronda + z_falda_offset), b=b_c_cop, h=h_c_cop)
-                mesh_contr_cop.aggiungi_asta((half_l, y1, altezza_colmo + z_falda_offset), (luce_totale, y2, altezza_gronda + z_falda_offset), b=b_c_cop, h=h_c_cop)
-                mesh_contr_cop.aggiungi_asta((luce_totale, y1, altezza_gronda + z_falda_offset), (half_l, y2, altezza_colmo + z_falda_offset), b=b_c_cop, h=h_c_cop)
+                # Falda sinistra (0 -> half_l)
+                nodi_sx = _nodi_falda_su_arcarecci(x_arc_left, 0.0, half_l, dy_c, altezza_colmo - altezza_gronda)
+                for j in range(len(nodi_sx) - 1):
+                    xa, xb = nodi_sx[j], nodi_sx[j + 1]
+                    za = altezza_gronda + (altezza_colmo - altezza_gronda) * (xa / half_l) + z_offset_estradosso
+                    zb = altezza_gronda + (altezza_colmo - altezza_gronda) * (xb / half_l) + z_offset_estradosso
+                    mesh_contr_cop.aggiungi_asta((xa, y1, za), (xb, y2, zb), b=b_c_cop, h=h_c_cop)
+                    mesh_contr_cop.aggiungi_asta((xb, y1, zb), (xa, y2, za), b=b_c_cop, h=h_c_cop)
+
+                # Falda destra (half_l -> luce_totale) simmetrica sui medesimi nodi arcarecci
+                nodi_dx = [luce_totale - xv for xv in reversed(nodi_sx)]
+                for j in range(len(nodi_dx) - 1):
+                    xa, xb = nodi_dx[j], nodi_dx[j + 1]
+                    za = altezza_colmo - (altezza_colmo - altezza_gronda) * ((xa - half_l) / half_l) + z_offset_estradosso
+                    zb = altezza_colmo - (altezza_colmo - altezza_gronda) * ((xb - half_l) / half_l) + z_offset_estradosso
+                    mesh_contr_cop.aggiungi_asta((xa, y1, za), (xb, y2, zb), b=b_c_cop, h=h_c_cop)
+                    mesh_contr_cop.aggiungi_asta((xb, y1, zb), (xa, y2, za), b=b_c_cop, h=h_c_cop)
 
     # Aggiunta di tutti i gruppi solidi 3D alla figura
     for gruppo in (
