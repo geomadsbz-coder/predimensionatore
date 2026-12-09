@@ -2160,7 +2160,200 @@ def estrai_parametri_ntc_da_coordinate_e_comune(lat, lon, comune, quota_manuale=
 
 st.set_page_config(page_title="Predimensionamento Strutturale NTC 2018", layout="wide")
 st.title("Generatore Offerte Tecniche e Dimensionamento IA 🏗️")
+import json
+from datetime import datetime
 
+def _serializza_valore_progetto(obj):
+    if isinstance(obj, pd.DataFrame):
+        return {
+            "__type__": "dataframe",
+            "columns": list(obj.columns),
+            "records": _serializza_valore_progetto(obj.to_dict(orient="records"))
+        }
+    if isinstance(obj, pd.Series):
+        return _serializza_valore_progetto(obj.tolist())
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, (np.floating,)):
+        return float(obj)
+    if isinstance(obj, np.ndarray):
+        return _serializza_valore_progetto(obj.tolist())
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            ser_v = _serializza_valore_progetto(v)
+            if ser_v is not None or v is None:
+                out[str(k)] = ser_v
+        return out
+    if isinstance(obj, (list, tuple)):
+        return [_serializza_valore_progetto(x) for x in obj]
+    if isinstance(obj, (str, int, float, bool)) or obj is None:
+        return obj
+    return None
+
+def _deserializza_valore_progetto(val):
+    if isinstance(val, dict):
+        if val.get("__type__") == "dataframe":
+            records = _deserializza_valore_progetto(val.get("records", []))
+            cols = val.get("columns", None)
+            return pd.DataFrame(records, columns=cols) if cols else pd.DataFrame(records)
+        return {k: _deserializza_valore_progetto(v) for k, v in val.items()}
+    if isinstance(val, list):
+        return [_deserializza_valore_progetto(x) for x in val]
+    return val
+
+def _chiave_tecnica_esclusa(k):
+    prefissi_no = (
+        "_", "FormSubmitter", "btn_", "reset_", "uploader_", "download_",
+        "salva_", "carica_", "nome_file_cap_", "file_cad_pdf"
+    )
+    suffissi_no = ("_btn", "_editor")
+    return k.startswith(prefissi_no) or k.endswith(suffissi_no)
+
+def _appartiene_a_capitolo(k, exact_keys, prefixes, suffixes):
+    if _chiave_tecnica_esclusa(k):
+        return False
+    if k in exact_keys:
+        return True
+    if any(k.startswith(p) for p in prefixes):
+        return True
+    if any(k.endswith(s) for s in suffixes):
+        return True
+    return False
+
+_CHIAVI_INTERE_PROGETTO = {
+    "num_campate_cap", "num_campate_tr", "num_appoggi",
+    "limite_w_inst_ui", "limite_w_netfin_ui", "limite_w_fin_ui",
+    "limite_w_inst_pf_ui", "limite_w_netfin_pf_ui", "limite_w_fin_pf_ui"
+}
+
+def genera_json_progetto():
+    stato_pulito = {}
+    for k, v in st.session_state.items():
+        if _chiave_tecnica_esclusa(k):
+            continue
+        ser = _serializza_valore_progetto(v)
+        if ser is not None:
+            stato_pulito[k] = ser
+    pacchetto = {
+        "formato": "PREDIMENSIONATORE_COMPLETO_NTC2018",
+        "data_salvataggio": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "session_state": stato_pulito
+    }
+    return json.dumps(pacchetto, indent=2, ensure_ascii=False)
+
+def applica_json_progetto(json_str):
+    contenuto = json.loads(json_str)
+    if "session_state" in contenuto and isinstance(contenuto["session_state"], dict):
+        dati_sorgente = contenuto["session_state"]
+    elif "dati" in contenuto and isinstance(contenuto["dati"], dict):
+        dati_sorgente = contenuto["dati"]
+    else:
+        dati_sorgente = contenuto
+
+    for k_att in list(st.session_state.keys()):
+        if k_att.endswith("_editor"):
+            del st.session_state[k_att]
+
+    for k, v_raw in dati_sorgente.items():
+        if _chiave_tecnica_esclusa(k):
+            continue
+        val_rip = _deserializza_valore_progetto(v_raw)
+        if k in _CHIAVI_INTERE_PROGETTO or k.startswith("xlam_lati_"):
+            try:
+                val_rip = int(round(float(val_rip)))
+            except (ValueError, TypeError):
+                pass
+        st.session_state[k] = val_rip
+
+def genera_json_capitolo(id_cap, nome_cap, exact_keys, prefixes=(), suffixes=()):
+    dati_cap = {}
+    for k, v in st.session_state.items():
+        if _appartiene_a_capitolo(k, exact_keys, prefixes, suffixes):
+            ser = _serializza_valore_progetto(v)
+            if ser is not None:
+                dati_cap[k] = ser
+    pacchetto = {
+        "formato": "PREDIMENSIONATORE_CAPITOLO_NTC2018",
+        "capitolo_id": id_cap,
+        "capitolo_nome": nome_cap,
+        "data_salvataggio": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "dati": dati_cap
+    }
+    return json.dumps(pacchetto, indent=2, ensure_ascii=False).encode("utf-8")
+
+def ripristina_json_capitolo(file_bytes, id_cap, exact_keys, prefixes=(), suffixes=()):
+    contenuto = json.loads(file_bytes.decode("utf-8"))
+    if "dati" in contenuto and isinstance(contenuto["dati"], dict):
+        dati_sorgente = contenuto["dati"]
+    elif "session_state" in contenuto and isinstance(contenuto["session_state"], dict):
+        dati_sorgente = {
+            k: v for k, v in contenuto["session_state"].items()
+            if _appartiene_a_capitolo(k, exact_keys, prefixes, suffixes)
+        }
+    else:
+        dati_sorgente = contenuto
+
+    if not isinstance(dati_sorgente, dict) or len(dati_sorgente) == 0:
+        raise ValueError("Nessun dato compatibile con questo capitolo trovato nel file selezionato.")
+
+    for k_att in list(st.session_state.keys()):
+        if k_att.endswith("_editor"):
+            del st.session_state[k_att]
+
+    for k, v_raw in dati_sorgente.items():
+        if _chiave_tecnica_esclusa(k):
+            continue
+        val_rip = _deserializza_valore_progetto(v_raw)
+        if k in _CHIAVI_INTERE_PROGETTO or k.startswith("xlam_lati_"):
+            try:
+                val_rip = int(round(float(val_rip)))
+            except (ValueError, TypeError):
+                pass
+        st.session_state[k] = val_rip
+
+    return contenuto.get("capitolo_nome", id_cap), contenuto.get("data_salvataggio", "")
+
+def render_box_salvataggio_capitolo(id_cap, nome_cap, exact_keys, prefixes=(), suffixes=()):
+    with st.expander(f"💾 Salva / Ripristina Dati — {nome_cap} (.json)", expanded=False):
+        c_s1, c_s2, c_s3 = st.columns([2, 2, 1])
+        with c_s1:
+            nome_default = f"{id_cap}_{datetime.now().strftime('%Y%m%d')}"
+            nome_file_in = st.text_input(
+                "Nome file salvataggio",
+                value=st.session_state.get(f"nome_file_cap_{id_cap}", nome_default),
+                key=f"nome_file_cap_{id_cap}"
+            )
+            nome_pulito = re.sub(r"[^a-zA-Z0-9_\-]", "_", nome_file_in.strip() or nome_default)
+            st.download_button(
+                label=f"⬇️ Salva {nome_cap} (.json)",
+                data=genera_json_capitolo(id_cap, nome_cap, exact_keys, prefixes, suffixes),
+                file_name=f"{nome_pulito}.json",
+                mime="application/json",
+                use_container_width=True,
+                key=f"download_cap_{id_cap}"
+            )
+        with c_s2:
+            up_file = st.file_uploader(
+                f"Carica file .json ({nome_cap})",
+                type=["json"],
+                key=f"uploader_cap_{id_cap}"
+            )
+        with c_s3:
+            st.markdown("<br>", unsafe_allow_html=True)
+            if up_file is not None:
+                if st.button("📂 Carica Dati", type="primary", use_container_width=True, key=f"btn_load_cap_{id_cap}"):
+                    try:
+                        _, data_s = ripristina_json_capitolo(
+                            up_file.getvalue(), id_cap, exact_keys, prefixes, suffixes
+                        )
+                        st.session_state[f"_ok_cap_{id_cap}"] = f"✅ Dati di **{nome_cap}** ripristinati ({data_s})."
+                        st.rerun()
+                    except Exception as e_cap:
+                        st.error(f"❌ Errore caricamento: {e_cap}")
+
+        if f"_ok_cap_{id_cap}" in st.session_state:
+            st.success(st.session_state.pop(f"_ok_cap_{id_cap}"))
 with st.sidebar:
     st.header("💾 Gestione Progetto")
     
@@ -2204,6 +2397,22 @@ with st.sidebar:
 tab_principale, tab_xlam, tab_pf, tab_travi, tab_carport = st.tabs(["🏗️ Struttura Principale Capannone", "🪵 Dimensionamento Solaio XLAM", "🪚 Dimensionamento Solaio Platform Frame", "📏 Dimensionamento Travi", "🚗 Dimensionamento Carport"])
 
 with tab_principale:
+    render_box_salvataggio_capitolo(
+        id_cap="capannone",
+        nome_cap="Struttura Principale Capannone",
+        exact_keys=(
+            "testo_commerciale", "maps_url_ui", "comune_cantiere_ui", "quota_cantiere_ui",
+            "num_campate_cap", "sbalzo_arc_sx", "sbalzo_arc_dx",
+            "lunghezza_edificio_ui", "interasse_portali_ui", "luce_totale_ui",
+            "altezza_gronda_ui", "inclinazione_gradi_ui", "tipo_copertura_ui",
+            "categoria_struttura", "tipo_travatura", "num_appoggi",
+            "posizione_arc", "tipo_isolante", "spessore_pannello",
+            "tipo_isolante_parete", "spessore_pannello_parete",
+            "impianto_fv", "carico_aggiuntivo", "classe_fuoco",
+            "dati_calcolati", "distinta_calcolata"
+        ),
+        prefixes=("luce_campata_cap_", "cap_", "principale_")
+    )
     st.subheader("Analisi Capitolato / Appunti di Progetto e File (CAD o PDF)")
     file_caricato = st.file_uploader("📂 Carica un file CAD (.dxf) o un documento PDF (.pdf)", type=["dxf", "pdf"], key="file_cad_pdf")
 
@@ -2723,6 +2932,20 @@ with tab_principale:
 
 with tab_xlam:
     st.header("Modulo Dimensionamento Solai in XLAM (NTC 2018)")
+    render_box_salvataggio_capitolo(
+        id_cap="solaio_xlam",
+        nome_cap="Solaio XLAM",
+        exact_keys=(
+            "maps_url_xlam", "comune_xlam", "quota_xlam_ui", "nome_solaio_xlam_ui",
+            "luce_xlam_ui", "sbalzo_sx_xlam_ui", "sbalzo_dx_xlam_ui",
+            "carichi_g2_xlam", "q_k_xlam", "qs_k_xlam",
+            "chk_acc_xlam", "tipo_ost_xlam", "h_ost_xlam",
+            "limite_w_inst_ui", "limite_w_netfin_ui", "limite_w_fin_ui",
+            "xlam_fuoco", "xlam_ultimi", "xlam_storico"
+        ),
+        prefixes=("xlam_",),
+        suffixes=("_xlam", "_xlam_ui")
+    )
     st.markdown("Il dimensionamento considera la gamma stratigrafica tipica per pannelli CLT da solaio a marchio **Stora Enso** (pannelli C a 3, 5, 7 e 8 strati).")
     
     st.markdown("### 📍 Localizzazione Cantiere Solaio (Google Maps, Comune e Quota Altimetrica)")
@@ -3013,6 +3236,21 @@ with tab_xlam:
 
 with tab_pf:
     st.header("Modulo Dimensionamento Solai Platform Frame (NTC 2018)")
+    render_box_salvataggio_capitolo(
+        id_cap="solaio_platform_frame",
+        nome_cap="Solaio Platform Frame",
+        exact_keys=(
+            "maps_url_pf", "comune_pf", "quota_pf_ui", "nome_solaio_pf_ui",
+            "interasse_travetti_ui", "classe_legno_pf_ui",
+            "luce_pf_ui", "sbalzo_sx_pf_ui", "sbalzo_dx_pf_ui",
+            "carichi_g2_pf", "q_k_pf", "qs_k_pf",
+            "chk_acc_pf", "tipo_ost_pf", "h_ost_pf",
+            "limite_w_inst_pf_ui", "limite_w_netfin_pf_ui", "limite_w_fin_pf_ui",
+            "pf_fuoco", "pf_ultimi", "pf_storico"
+        ),
+        prefixes=("pf_",),
+        suffixes=("_pf", "_pf_ui")
+    )
     st.markdown("Dimensionamento orditura a travetti in legno (Massiccio KVH C24 o Lamellare GL24h) secondo **NTC 2018 / EN 1995-1-1** e resistenza al fuoco **EN 1995-1-2** (esposizione su 3 lati).")
 
     st.markdown("### 📍 Localizzazione Cantiere Solaio (Google Maps, Comune e Quota Altimetrica)")
@@ -3346,6 +3584,17 @@ with tab_pf:
 
 with tab_travi:
     st.header("Modulo Dimensionamento Travi Continue e con Sbalzi (NTC 2018)")
+    render_box_salvataggio_capitolo(
+        id_cap="travi",
+        nome_cap="Dimensionamento Travi",
+        exact_keys=(
+            "num_campate_tr", "sbalzo_sx_tr", "sbalzo_dx_tr", "luce_tr",
+            "usa_xlam_ui", "xlam_tr_sel", "q_distr_man",
+            "f_conc_man", "pos_f_conc", "travi_ultimi", "travi_storico"
+        ),
+        prefixes=("luce_tr_", "xlam_lati_", "xlam_x0_", "xlam_x1_", "trave_", "travi_"),
+        suffixes=("_tr", "_tr_ui")
+    )
     st.markdown("Calcola travi ad una o più campate con eventuali sbalzi laterali, eseguendo l'inviluppo di carico a scacchiera NTC 2018 e verificando **SLU (Flessione + Taglio)** e **SLE (Freccia)**.")
     
     st.markdown("### 🧱 1. Materiale e Proprietà")
@@ -3656,6 +3905,13 @@ with tab_travi:
 
 with tab_carport:
     st.header("Modulo Dimensionamento Strutturale Carport (NTC 2018)")
+    render_box_salvataggio_capitolo(
+        id_cap="carport",
+        nome_cap="Dimensionamento Carport",
+        exact_keys=("maps_url_cp", "comune_cp", "quota_cp_ui", "carport_ultimi"),
+        prefixes=("cp_", "carport_"),
+        suffixes=("_cp", "_cp_ui")
+    )
     st.markdown("Il modulo dimensiona le sezioni, gli arcarecci, i controventi e determina automaticamente i parametri climatici, sismici e la protezione anticorrosione C5 in base alla localizzazione GPS.")
     
     carport_db = {
