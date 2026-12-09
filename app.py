@@ -2147,7 +2147,7 @@ _orig_estrai_parametri_ntc = estrai_parametri_ntc_da_coordinate_e_comune
 def estrai_parametri_ntc_da_coordinate_e_comune(lat, lon, comune, quota_manuale=None):
     luogo_str, qsk_orig, zona_vento, press_vento_str, zona_sismica, _ = _orig_estrai_parametri_ntc(lat, lon, comune)
     if quota_manuale is None:
-        quota_eff = float(st.session_state.get("quota_cantiere_ui", 250.0))
+        quota_eff = float(st.session_state.get("quota_cantiere_ui", 0.0))
     else:
         quota_eff = float(quota_manuale)
 
@@ -2239,7 +2239,7 @@ with tab_principale:
         _, _, luogo_estratto_url = estrai_dati_da_url_maps(maps_url_ui)
         comune_cantiere_ui = st.text_input("Comune di installazione", value=luogo_estratto_url, key="comune_cantiere_ui")
     with col_loc3:
-        quota_cantiere_ui = st.number_input("Quota altimetrica s.l.m. (m)", min_value=0.0, max_value=4500.0, value=250.0, step=10.0, key="quota_cantiere_ui")
+        quota_cantiere_ui = st.number_input("Quota altimetrica s.l.m. (m)", min_value=0.0, max_value=4500.0, value=0.0, step=10.0, key="quota_cantiere_ui")
 
     st.markdown("### 📐 Dimensioni Geometriche dell'Edificio (Modificabili)")
     col_dim1, col_dim2, col_dim3, col_dim4, col_dim5 = st.columns(5)
@@ -2733,7 +2733,7 @@ with tab_xlam:
         _, _, luogo_estratto_xlam = estrai_dati_da_url_maps(maps_url_xlam)
         comune_xlam = st.text_input("Comune di installazione (Solaio)", value=luogo_estratto_xlam, key="comune_xlam")
     with col_x_loc3:
-        quota_xlam_ui = st.number_input("Quota altimetrica s.l.m. (m)", min_value=0.0, max_value=4500.0, value=250.0, step=10.0, key="quota_xlam_ui")
+        quota_xlam_ui = st.number_input("Quota altimetrica s.l.m. (m)", min_value=0.0, max_value=4500.0, value=0.0, step=10.0, key="quota_xlam_ui")
 
     st.markdown("---")
     
@@ -3023,7 +3023,7 @@ with tab_pf:
         _, _, luogo_estratto_pf = estrai_dati_da_url_maps(maps_url_pf)
         comune_pf = st.text_input("Comune di installazione (Platform Frame)", value=luogo_estratto_pf, key="comune_pf")
     with col_pf_loc3:
-        quota_pf_ui = st.number_input("Quota altimetrica s.l.m. (m)", min_value=0.0, max_value=4500.0, value=250.0, step=10.0, key="quota_pf_ui")
+        quota_pf_ui = st.number_input("Quota altimetrica s.l.m. (m)", min_value=0.0, max_value=4500.0, value=0.0, step=10.0, key="quota_pf_ui")
 
     st.markdown("---")
 
@@ -3680,7 +3680,7 @@ with tab_carport:
         _, _, luogo_estratto_cp = estrai_dati_da_url_maps(maps_url_cp)
         comune_cp = st.text_input("Comune di installazione (Carport)", value=luogo_estratto_cp, key="comune_cp")
     with col_c_loc3:
-        quota_cp_ui = st.number_input("Quota altimetrica s.l.m. (m)", min_value=0.0, max_value=4500.0, value=250.0, step=10.0, key="quota_cp_ui")
+        quota_cp_ui = st.number_input("Quota altimetrica s.l.m. (m)", min_value=0.0, max_value=4500.0, value=0.0, step=10.0, key="quota_cp_ui")
 
     col_g_c1, col_g_c2, col_g_c3 = st.columns(3)
     with col_g_c1:
