@@ -1236,6 +1236,14 @@ def genera_modello_3d(dati):
         ("sez_montante_timpano", "sez_montante", "sezione_montante"),
         def_b=0.14, def_h=0.22, def_forma=forma_def
     )
+    luce_rif_bar = max(luci_campate) if luci_campate else interasse_portali
+    b_bar, h_bar, forma_bar = _estrai_sezione_3d(
+        dati,
+        ("sez_baraccatura", "sezione_baraccatura", "sez_corrente_parete", "sezione_corrente_parete"),
+        def_b=0.10 if not is_acciaio else 0.08,
+        def_h=max(0.10, round(luce_rif_bar / 42.0, 2)),
+        def_forma=forma_def
+    )
 
     # Palette in stile Autodesk Robot Structural Analysis Professional
     col_legno_princ = "#C9965B"
@@ -1248,6 +1256,7 @@ def genera_modello_3d(dati):
     mesh_catene = _MeshBuilder3D("#8E6234" if not is_acciaio else "#5B84B1", "Catene / Tiranti Capriata")
     mesh_monaci = _MeshBuilder3D("#A9743E" if not is_acciaio else "#769ECB", "Monaci / Aste di Parete")
     mesh_arcarecci = _MeshBuilder3D(col_acciaio_sec if is_acciaio else col_legno_sec, "Arcarecci")
+    mesh_baraccatura = _MeshBuilder3D("#5D8AA8" if is_acciaio else "#D49B54", "Baraccatura Pareti")
     mesh_mont_timp = _MeshBuilder3D("#5E8C9E", "Montanti Timpano")
     mesh_mont_long = _MeshBuilder3D("#4A7A8C", "Montanti Longitudinali")
     mesh_contr_cop = _MeshBuilder3D("#2E8B57", "Controventi Copertura")
@@ -1499,11 +1508,87 @@ def genera_modello_3d(dati):
                     zb = altezza_colmo - (altezza_colmo - altezza_gronda) * ((xb - half_l) / half_l) + z_offset_estradosso
                     mesh_contr_cop.aggiungi_asta((xa, y1, za), (xb, y2, zb), b=b_c_cop, h=h_c_cop)
                     mesh_contr_cop.aggiungi_asta((xb, y1, zb), (xa, y2, za), b=b_c_cop, h=h_c_cop)
+    # 5. Baraccatura delle pareti (correnti orizzontali su pareti longitudinali e timpani)
+    tipo_isolante_parete = str(dati.get('tipo_isolante_parete', 'Pannello Sandwich'))
+    if "Nessuno" not in tipo_isolante_parete and "Aperto" not in tipo_isolante_parete:
+        passo_bar = float(dati.get('passo_baraccatura', dati.get('interasse_baraccatura', 0.0)))
+        if passo_bar <= 0.0:
+            if "Lamiera" in tipo_isolante_parete:
+                passo_bar = 1.60
+            else:
+                m_sp = re.search(r"(\d+)", str(dati.get('spessore_pannello_parete', '60')))
+                spess_mm = int(m_sp.group(1)) if m_sp else 60
+                if spess_mm <= 40:
+                    passo_bar = 2.00
+                elif spess_mm <= 60:
+                    passo_bar = 2.30
+                elif spess_mm <= 80:
+                    passo_bar = 2.60
+                else:
+                    passo_bar = 3.00
+
+        y_in_parete = y_portali[0]
+        y_fin_parete = y_portali[-1]
+
+        # A) Pareti longitudinali (X = 0 e X = luce_totale) a filo esterno dei pilastri
+        for x_w, h_top_w, dir_out in (
+            (0.0, altezza_gronda, -1.0),
+            (luce_totale, altezza_colmo if tipo_copertura == "Mono-falda" else altezza_gronda, 1.0)
+        ):
+            x_bar_center = x_w + dir_out * (0.5 * h_pil + 0.5 * b_bar)
+            z_min_b = 0.25
+            z_max_b = max(z_min_b + 0.4, h_top_w - 0.12)
+            n_campi_b = max(1, int(math.ceil((z_max_b - z_min_b) / passo_bar)))
+            dz_b = (z_max_b - z_min_b) / n_campi_b
+            for k_b in range(n_campi_b + 1):
+                z_curr = z_min_b + k_b * dz_b
+                mesh_baraccatura.aggiungi_asta(
+                    (x_bar_center, y_in_parete, z_curr),
+                    (x_bar_center, y_fin_parete, z_curr),
+                    b=b_bar, h=h_bar, forma=forma_bar, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                )
+
+        # B) Pareti di testata / Timpani (Y = 0 e Y = y_portali[-1]) a filo esterno del portale
+        z_min_t = 0.25
+        z_max_gronda_t = max(z_min_t + 0.4, altezza_gronda - 0.12)
+        n_campi_t = max(1, int(math.ceil((z_max_gronda_t - z_min_t) / passo_bar)))
+        dz_t = (z_max_gronda_t - z_min_t) / n_campi_t
+        z_livelli_timpano = [z_min_t + k_t * dz_t for k_t in range(n_campi_t + 1)]
+
+        # Livelli orizzontali nel triangolo/trapezio di timpano sopra la quota di gronda
+        z_tri = z_livelli_timpano[-1] + passo_bar
+        while z_tri < altezza_colmo - 0.25:
+            z_livelli_timpano.append(z_tri)
+            z_tri += passo_bar
+
+        for y_t, dir_out_y in ((y_in_parete, -1.0), (y_fin_parete, 1.0)):
+            y_bar_center = y_t + dir_out_y * (0.5 * b_pil + 0.5 * b_bar)
+            for z_curr in z_livelli_timpano:
+                if z_curr <= altezza_gronda:
+                    x1_b, x2_b = 0.0, luce_totale
+                else:
+                    dz_falda = max(0.05, altezza_colmo - altezza_gronda)
+                    rapporto_h = min(0.95, (z_curr - altezza_gronda) / dz_falda)
+                    if tipo_copertura == "Mono-falda":
+                        x1_b = luce_totale * rapporto_h
+                        x2_b = luce_totale
+                    else:
+                        half_l = luce_totale / 2.0
+                        dx_rientro = half_l * rapporto_h
+                        x1_b = dx_rientro
+                        x2_b = luce_totale - dx_rientro
+
+                if (x2_b - x1_b) > 0.60:
+                    mesh_baraccatura.aggiungi_asta(
+                        (x1_b, y_bar_center, z_curr),
+                        (x2_b, y_bar_center, z_curr),
+                        b=b_bar, h=h_bar, forma=forma_bar, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                    )
 
     # Aggiunta di tutti i gruppi solidi 3D alla figura
     for gruppo in (
         mesh_pilastri, mesh_travi, mesh_catene, mesh_monaci,
-        mesh_arcarecci, mesh_mont_timp, mesh_mont_long,
+        mesh_arcarecci, mesh_baraccatura, mesh_mont_timp, mesh_mont_long,
         mesh_contr_cop, mesh_contr_par
     ):
         gruppo.aggiungi_a_figura(fig)
