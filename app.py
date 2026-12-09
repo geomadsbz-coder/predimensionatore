@@ -1957,129 +1957,250 @@ def esegui_calcolo_carport(dati):
     }
 
 def genera_modello_3d_carport(dati):
+    """
+    Genera il modello 3D solido a sezioni reali del Carport (stile Robot Structural Analysis),
+    supportando tutte le configurazioni del database (SC-L3, SC-P1, SHC-P1, SC-P2, SHC-P2, SC-P3),
+    colonna portante a V (bipendolo), materiale ibrido Acciaio-BSH e sezioni reali calcolate.
+    """
     fig = go.Figure()
-    w = dati['larghezza']
-    pt = dati['passo_telai']
-    nc = dati['num_campate']
-    h_trauf = dati['h_trauf']
-    h_first = dati['h_first']
-    forma = dati['forma']
-    
-    y_telai = [i * pt for i in range(nc + 1)]
-    lunghezza_totale = nc * pt
-    
-    col_positions = []
-    
-    for y in y_telai:
-        if "Y-Doppelcarport" in forma:
-            x_base = w / 2.0
-            x_t1 = w / 2.0 - 1.5
-            x_t2 = w / 2.0 + 1.5
-            z_t1 = h_first - ((h_first - h_trauf) * (1.5 / (w/2.0)))
-            z_t2 = z_t1
-            
-            col_positions.append((x_base, y))
-            
-            fig.add_trace(go.Scatter3d(x=[x_base, x_t1], y=[y, y], z=[0, z_t1], mode='lines', line=dict(color='darkblue', width=8), showlegend=(y==0), name='Colonna a Y (Bipendolo)'))
-            fig.add_trace(go.Scatter3d(x=[x_base, x_t2], y=[y, y], z=[0, z_t2], mode='lines', line=dict(color='darkblue', width=8), showlegend=False))
-            fig.add_trace(go.Scatter3d(x=[0, w/2.0, w], y=[y, y, y], z=[h_trauf, h_first, h_trauf], mode='lines', line=dict(color='firebrick', width=6), showlegend=(y==0), name='Trave Principale'))
-            
-        else: 
-            x_base = 1.0
-            x_t1 = 0.5
-            x_t2 = min(w - 1.0, 3.5)
-            
-            if "fallend" in forma:
-                z_t1 = h_first - ((h_first - h_trauf) * (x_t1 / w))
-                z_t2 = h_first - ((h_first - h_trauf) * (x_t2 / w))
-                z_0, z_w = h_first, h_trauf
-            else:
-                z_t1 = h_trauf + ((h_first - h_trauf) * (x_t1 / w))
-                z_t2 = h_trauf + ((h_first - h_trauf) * (x_t2 / w))
-                z_0, z_w = h_trauf, h_first
-                
-            col_positions.append((x_base, y))
-            
-            fig.add_trace(go.Scatter3d(x=[x_base, x_t1], y=[y, y], z=[0, z_t1], mode='lines', line=dict(color='darkblue', width=8), showlegend=(y==0), name='Colonna a V (Bipendolo)'))
-            fig.add_trace(go.Scatter3d(x=[x_base, x_t2], y=[y, y], z=[0, z_t2], mode='lines', line=dict(color='darkblue', width=8), showlegend=False))
-            fig.add_trace(go.Scatter3d(x=[0, w], y=[y, y], z=[z_0, z_w], mode='lines', line=dict(color='firebrick', width=6), showlegend=(y==0), name='Trave Principale'))
 
-    B_pl = dati.get('B_pl', 1.0)
-    H_pad = dati.get('H_pad', 0.4)
-    B_dado = dati.get('B_dado', 0.6)
-    H_dado = dati.get('H_dado', 0.5)
-    
-    for idx, (xc, yc) in enumerate(col_positions):
-        show_leg_pl = (idx == 0)
-        
-        hd = B_dado / 2.0
-        z_top_dado = 0
-        z_bot_dado = -H_dado
-        fig.add_trace(go.Scatter3d(x=[xc-hd, xc+hd, xc+hd, xc-hd, xc-hd], y=[yc-hd, yc-hd, yc+hd, yc+hd, yc-hd], z=[z_bot_dado]*5, mode='lines', line=dict(color='gray', width=4), showlegend=show_leg_pl, name='Plinto (Dado)'))
-        fig.add_trace(go.Scatter3d(x=[xc-hd, xc+hd, xc+hd, xc-hd, xc-hd], y=[yc-hd, yc-hd, yc+hd, yc+hd, yc-hd], z=[z_top_dado]*5, mode='lines', line=dict(color='gray', width=4), showlegend=False))
-        for dx, dy in [(-hd, -hd), (hd, hd), (hd, hd), (-hd, hd)]: 
-            fig.add_trace(go.Scatter3d(x=[xc+dx, xc+dx], y=[yc+dy, yc+dy], z=[z_bot_dado, z_top_dado], mode='lines', line=dict(color='gray', width=4), showlegend=False))
+    larghezza = max(1.0, float(dati.get('larghezza', 5.5)))
+    passo_telai = max(1.0, float(dati.get('passo_telai', 5.0)))
+    num_campate = max(1, int(dati.get('num_campate', 5)))
+    y_portali = [i * passo_telai for i in range(num_campate + 1)]
+    lunghezza_totale = y_portali[-1]
 
-        hp = B_pl / 2.0
-        z_top_pad = -H_dado
-        z_bot_pad = -H_dado - H_pad
-        fig.add_trace(go.Scatter3d(x=[xc-hp, xc+hp, xc+hp, xc-hp, xc-hp], y=[yc-hp, yc-hp, yc+hp, yc+hp, yc-hp], z=[z_bot_pad]*5, mode='lines', line=dict(color='darkgray', width=4), showlegend=show_leg_pl, name='Plinto (Ciabatta)'))
-        fig.add_trace(go.Scatter3d(x=[xc-hp, xc+hp, xc+hp, xc-hp, xc-hp], y=[yc-hp, yc-hp, yc+hp, yc+hp, yc-hp], z=[z_top_pad]*5, mode='lines', line=dict(color='darkgray', width=4), showlegend=False))
-        for dx, dy in [(-hp, -hp), (hp, -hp), (hp, hp), (-hp, hp)]:
-            fig.add_trace(go.Scatter3d(x=[xc+dx, xc+dx], y=[yc+dy, yc+dy], z=[z_bot_pad, z_top_pad], mode='lines', line=dict(color='darkgray', width=4), showlegend=False))
+    h_trauf = float(dati.get('h_trauf', 2.45))
+    h_first = float(dati.get('h_first', 3.35))
+    if h_first <= h_trauf:
+        h_first = h_trauf + 0.60
 
-    passo_arc = dati['passo_arc']
-    n_arc = max(1, int(w / passo_arc))
-    for i in range(n_arc + 1):
-        x_arc = i * passo_arc
-        if "Y-Doppelcarport" in forma:
-            z_arc = h_first - ((h_first - h_trauf) * (x_arc / (w/2.0))) if x_arc <= w/2.0 else h_trauf + ((h_first - h_trauf) * ((x_arc - w/2.0) / (w/2.0)))
-        elif "fallend" in forma:
-            z_arc = h_first - ((h_first - h_trauf) * (x_arc / w))
-        else: 
-            z_arc = h_trauf + ((h_first - h_trauf) * (x_arc / w))
-            
-        fig.add_trace(go.Scatter3d(x=[x_arc, x_arc], y=[0, lunghezza_totale], z=[z_arc, z_arc], mode='lines', line=dict(color='gray', width=3, dash='dot'), showlegend=(i==0), name='Arcarecci'))
+    forma = str(dati.get('forma', 'Pultdach (steigend)'))
+    tipo_mat = str(dati.get('tipo', 'Acciaio-Acciaio')).lower()
+    passo_arc = max(0.40, float(dati.get('passo_arc', 1.25)))
 
-    campate_cv = list(set([0, nc - 1]))
-    for idx in campate_cv:
-        y1, y2 = y_telai[idx], y_telai[idx + 1]
-        
-        if "Y-Doppelcarport" in forma:
-            pitches = [(0.0, w/2.0), (w/2.0, w)]
+    # Riconoscimento tipologia e materiali (Acciaio-Acciaio vs Acciaio-BSH)
+    is_y_doppel = ("y-doppel" in forma.lower()) or ("satteldach" in forma.lower())
+    is_fallend = "fallend" in forma.lower()
+    is_bsh_copertura = ("bsh" in tipo_mat) or ("legno" in tipo_mat)
+
+    # Estrazione sezioni reali dai risultati di calcolo (sez_col, sez_trave, sez_arc)
+    b_col, h_col, forma_col = _estrai_sezione_3d(
+        dati,
+        ("sez_col", "sez_pilastro", "sezione_pilastro"),
+        def_b=0.18, def_h=0.20, def_forma="I"
+    )
+    b_tr, h_tr, forma_tr = _estrai_sezione_3d(
+        dati,
+        ("sez_trave", "sezione_trave"),
+        def_b=0.14 if is_bsh_copertura else 0.14,
+        def_h=max(0.24, round(larghezza / 20.0, 2)),
+        def_forma="rect" if is_bsh_copertura else "I"
+    )
+    b_arc, h_arc, forma_arc = _estrai_sezione_3d(
+        dati,
+        ("sez_arc", "sez_arcareccio", "sezione_arcareccio"),
+        def_b=0.10 if is_bsh_copertura else 0.08,
+        def_h=max(0.14, round(passo_telai / 25.0, 2)),
+        def_forma="rect" if is_bsh_copertura else "I"
+    )
+
+    # Palette in stile Robot Structural Analysis (Acciaio blu-acciaio, BSH legno lamellare)
+    mesh_colonne = _MeshBuilder3D("#3B6998", "Colonne Portanti (Struttura a V)")
+    mesh_travi = _MeshBuilder3D("#C9965B" if is_bsh_copertura else "#4A77A8", "Travi di Falda")
+    mesh_arcarecci = _MeshBuilder3D("#DFB47C" if is_bsh_copertura else "#6B95C4", "Arcarecci di Copertura")
+    mesh_contr_cop = _MeshBuilder3D("#2E8B57", "Controventi Copertura")
+    mesh_contr_par = _MeshBuilder3D("#D97724", "Controventi Verticali")
+
+    # Quota falda z(x) e posizione piedi colonna in base al modello selezionato
+    if is_y_doppel:
+        x_mid = larghezza / 2.0
+        x_piedi_base = [x_mid]
+
+        def z_falda(xv):
+            return h_first - (h_first - h_trauf) * (abs(xv - x_mid) / max(0.1, x_mid))
+
+    elif is_fallend:
+        # Pultdach fallend: ingresso alto a sinistra (x=0 -> h_first), pendenza verso la colonna posteriore (x=larghezza -> h_trauf)
+        x_col_rear = 0.82 * larghezza
+        x_strut_front = 0.44 * larghezza
+        x_piedi_base = [x_col_rear]
+
+        def z_falda(xv):
+            return h_first - (h_first - h_trauf) * (xv / max(0.1, larghezza))
+
+    else:
+        # Pultdach steigend: ingresso basso a sinistra (x=0 -> h_trauf), salita verso il fondo (x=larghezza -> h_first)
+        x_col_rear = 0.18 * larghezza
+        x_strut_front = 0.56 * larghezza
+        x_piedi_base = [x_col_rear]
+
+        def z_falda(xv):
+            return h_trauf + (h_first - h_trauf) * (xv / max(0.1, larghezza))
+
+    # 1. Telai trasversali: Piastre di base + Colonne a V (bipendolo) / Y + Travi di falda
+    for y in y_portali:
+        if is_y_doppel:
+            x_mid = larghezza / 2.0
+            z_bif = min(h_trauf - 0.15, 2.25)
+            x_br_sx = x_mid - 0.28 * larghezza
+            x_br_dx = x_mid + 0.28 * larghezza
+
+            # Piastra di base e fusto centrale
+            mesh_colonne.aggiungi_piastra_base(x_mid, y, 0.0, bx=h_col + 0.18, by=b_col + 0.18, spessore=0.03)
+            mesh_colonne.aggiungi_asta(
+                (x_mid, y, 0.03), (x_mid, y, h_first - 0.45 * h_tr),
+                b=b_col, h=h_col, forma=forma_col, up_hint=(1.0, 0.0, 0.0), allineamento="centro"
+            )
+            # Bracci inclinati a V / Y verso le due falde
+            mesh_colonne.aggiungi_asta(
+                (x_mid, y, z_bif), (x_br_sx, y, z_falda(x_br_sx) - 0.45 * h_tr),
+                b=b_col * 0.85, h=h_col * 0.85, forma=forma_col, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+            )
+            mesh_colonne.aggiungi_asta(
+                (x_mid, y, z_bif), (x_br_dx, y, z_falda(x_br_dx) - 0.45 * h_tr),
+                b=b_col * 0.85, h=h_col * 0.85, forma=forma_col, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+            )
+
+            # Due travi di falda simmetriche
+            mesh_travi.aggiungi_asta(
+                (0.0, y, h_trauf), (x_mid, y, h_first),
+                b=b_tr, h=h_tr, forma=forma_tr, up_hint=(0.0, 0.0, 1.0), allineamento="estradosso_giu"
+            )
+            mesh_travi.aggiungi_asta(
+                (x_mid, y, h_first), (larghezza, y, h_trauf),
+                b=b_tr, h=h_tr, forma=forma_tr, up_hint=(0.0, 0.0, 1.0), allineamento="estradosso_giu"
+            )
+
         else:
-            pitches = [(0.0, w)]
-            
-        for p_idx, (xa, xb) in enumerate(pitches):
-            if "Y-Doppelcarport" in forma:
-                za = h_first - ((h_first - h_trauf) * (xa / (w/2.0))) if xa <= w/2.0 else h_trauf + ((h_first - h_trauf) * ((xb - w/2.0) / (w/2.0)))
-                zb = h_first - ((h_first - h_trauf) * (xb / (w/2.0))) if xb <= w/2.0 else h_trauf + ((h_first - h_trauf) * ((xb - w/2.0) / (w/2.0)))
-            elif "fallend" in forma:
-                za = h_first - ((h_first - h_trauf) * (xa / w))
-                zb = h_first - ((h_first - h_trauf) * (xb / w))
+            # Colonna portante a V (bipendolo): montante principale + puntone inclinato dal plinto alla trave
+            z_top_main = z_falda(x_col_rear) - 0.45 * h_tr
+            z_top_strut = z_falda(x_strut_front) - 0.45 * h_tr
+            dir_v = 1.0 if x_strut_front > x_col_rear else -1.0
+            x_base_strut = x_col_rear + dir_v * 0.12
+
+            mesh_colonne.aggiungi_piastra_base(
+                (x_col_rear + x_base_strut) / 2.0, y, 0.0,
+                bx=h_col + 0.28, by=b_col + 0.18, spessore=0.03
+            )
+            mesh_colonne.aggiungi_asta(
+                (x_col_rear, y, 0.03), (x_col_rear, y, z_top_main),
+                b=b_col, h=h_col, forma=forma_col, up_hint=(1.0, 0.0, 0.0), allineamento="centro"
+            )
+            mesh_colonne.aggiungi_asta(
+                (x_base_strut, y, 0.03), (x_strut_front, y, z_top_strut),
+                b=b_col * 0.90, h=h_col * 0.90, forma=forma_col, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+            )
+
+            # Trave di falda unica inclinata
+            mesh_travi.aggiungi_asta(
+                (0.0, y, z_falda(0.0)), (larghezza, y, z_falda(larghezza)),
+                b=b_tr, h=h_tr, forma=forma_tr, up_hint=(0.0, 0.0, 1.0), allineamento="estradosso_giu"
+            )
+
+    # 2. Arcarecci di copertura (appoggiati all'estradosso delle travi, passo realistico)
+    if is_y_doppel:
+        x_mid = larghezza / 2.0
+        x_arc_left = []
+        curr = 0.0
+        while curr <= x_mid - 1e-5:
+            x_arc_left.append(curr)
+            curr += passo_arc
+        if not x_arc_left or abs(x_arc_left[-1] - x_mid) > 1e-5:
+            x_arc_left.append(x_mid)
+
+        for xv in x_arc_left:
+            zv = z_falda(xv)
+            mesh_arcarecci.aggiungi_asta(
+                (xv, 0.0, zv), (xv, lunghezza_totale, zv),
+                b=b_arc, h=h_arc, forma=forma_arc, up_hint=(0.0, 0.0, 1.0), allineamento="intradosso_su"
+            )
+            if xv < x_mid - 1e-5:
+                xr = larghezza - xv
+                mesh_arcarecci.aggiungi_asta(
+                    (xr, 0.0, zv), (xr, lunghezza_totale, zv),
+                    b=b_arc, h=h_arc, forma=forma_arc, up_hint=(0.0, 0.0, 1.0), allineamento="intradosso_su"
+                )
+    else:
+        x_arc_list = []
+        curr = 0.0
+        while curr <= larghezza - 1e-5:
+            x_arc_list.append(curr)
+            curr += passo_arc
+        if not x_arc_list or abs(x_arc_list[-1] - larghezza) > 1e-5:
+            x_arc_list.append(larghezza)
+
+        for xv in x_arc_list:
+            zv = z_falda(xv)
+            mesh_arcarecci.aggiungi_asta(
+                (xv, 0.0, zv), (xv, lunghezza_totale, zv),
+                b=b_arc, h=h_arc, forma=forma_arc, up_hint=(0.0, 0.0, 1.0), allineamento="intradosso_su"
+            )
+
+    # 3. Controventi di copertura e controventi verticali (in base a L_diag_vert / cv_vert)
+    if num_campate == 1:
+        campate_contr = [0]
+    elif lunghezza_totale > 32.0 and num_campate >= 4:
+        campate_contr = [1, num_campate - 2]
+    else:
+        campate_contr = [0, num_campate - 1]
+
+    b_cv, h_cv = (0.026, 0.026)
+    has_cv_vert = float(dati.get('L_diag_vert', 0.0)) > 0.0 and ("nessun" not in str(dati.get('cv_vert', '')).lower())
+
+    for idx in campate_contr:
+        if 0 <= idx < num_campate:
+            y1, y2 = y_portali[idx], y_portali[idx + 1]
+            dy_c = max(0.5, y2 - y1)
+
+            # Controventi verticali lungo l'asse delle colonne (se previsti dal calcolo)
+            if has_cv_vert:
+                for xp in x_piedi_base:
+                    z_bot = 0.06
+                    z_top = max(z_bot + 0.5, (min(h_trauf - 0.15, 2.25) if is_y_doppel else z_falda(xp) - h_tr))
+                    mesh_contr_par.aggiungi_asta((xp, y1, z_bot), (xp, y2, z_top), b=b_cv, h=h_cv, up_hint=(1.0, 0.0, 0.0))
+                    mesh_contr_par.aggiungi_asta((xp, y2, z_bot), (xp, y1, z_top), b=b_cv, h=h_cv, up_hint=(1.0, 0.0, 0.0))
+
+            # Controventi di copertura all'estradosso delle travi (suddivisi per mantenere angoli ~45°)
+            z_off = -0.5 * h_cv
+            if is_y_doppel:
+                x_mid = larghezza / 2.0
+                n_sub = max(1, int(round(x_mid / dy_c)))
+                for s in range(n_sub):
+                    xa_l = x_mid * (s / n_sub)
+                    xb_l = x_mid * ((s + 1) / n_sub)
+                    mesh_contr_cop.aggiungi_asta((xa_l, y1, z_falda(xa_l) + z_off), (xb_l, y2, z_falda(xb_l) + z_off), b=b_cv, h=h_cv)
+                    mesh_contr_cop.aggiungi_asta((xb_l, y1, z_falda(xb_l) + z_off), (xa_l, y2, z_falda(xa_l) + z_off), b=b_cv, h=h_cv)
+
+                    xa_r = larghezza - xb_l
+                    xb_r = larghezza - xa_l
+                    mesh_contr_cop.aggiungi_asta((xa_r, y1, z_falda(xa_r) + z_off), (xb_r, y2, z_falda(xb_r) + z_off), b=b_cv, h=h_cv)
+                    mesh_contr_cop.aggiungi_asta((xb_r, y1, z_falda(xb_r) + z_off), (xa_r, y2, z_falda(xa_r) + z_off), b=b_cv, h=h_cv)
             else:
-                za = h_trauf + ((h_first - h_trauf) * (xa / w))
-                zb = h_trauf + ((h_first - h_trauf) * (xb / w))
-            
-            show_leg_cv = (idx == campate_cv[0] and p_idx == 0)
-            fig.add_trace(go.Scatter3d(x=[xa, xb, None, xa, xb], y=[y1, y2, None, y2, y1], z=[za, zb, None, za, zb], mode='lines', line=dict(color='forestgreen', width=3), showlegend=show_leg_cv, name='Controventi Falda'))
-        
-        if not "Y" in forma:
-            x_t1 = 0.5
-            if "fallend" in forma:
-                z_t1 = h_first - ((h_first - h_trauf) * (x_t1 / w))
-            else:
-                z_t1 = h_trauf + ((h_first - h_trauf) * (x_t1 / w))
-                
-            fig.add_trace(go.Scatter3d(x=[x_t1, x_t1, None, x_t1, x_t1], y=[y1, y2, None, y2, y1], z=[0, z_t1, None, z_t1, 0], mode='lines', line=dict(color='darkorange', width=4), showlegend=(idx == campate_cv[0]), name='Controventi Verticali'))
+                n_sub = max(1, int(round(larghezza / dy_c)))
+                for s in range(n_sub):
+                    xa = larghezza * (s / n_sub)
+                    xb = larghezza * ((s + 1) / n_sub)
+                    mesh_contr_cop.aggiungi_asta((xa, y1, z_falda(xa) + z_off), (xb, y2, z_falda(xb) + z_off), b=b_cv, h=h_cv)
+                    mesh_contr_cop.aggiungi_asta((xb, y1, z_falda(xb) + z_off), (xa, y2, z_falda(xa) + z_off), b=b_cv, h=h_cv)
+
+    for gruppo in (mesh_colonne, mesh_travi, mesh_arcarecci, mesh_contr_cop, mesh_contr_par):
+        gruppo.aggiungi_a_figura(fig)
 
     fig.update_layout(
-        title=f"Modello 3D Carport ({nc} Campate - {forma})",
-        scene=dict(xaxis_title=f'X ({w}m)', yaxis_title=f'Y ({lunghezza_totale}m)', zaxis_title=f'Z ({h_first}m)', aspectmode='data'),
-        margin=dict(l=0, r=0, b=0, t=40), height=500
+        title=f"Modello 3D Solido Carport — {dati.get('modello', '')} ({num_campate} Campate, {num_campate + 1} Telai)",
+        scene=dict(
+            xaxis_title=f"Larghezza X ({larghezza:.2f} m)",
+            yaxis_title=f"Lunghezza Y ({lunghezza_totale:.2f} m)",
+            zaxis_title=f"Altezza Z ({h_first:.2f} m)",
+            aspectmode='data',
+            camera=dict(eye=dict(x=1.45, y=-1.55, z=0.85))
+        ),
+        margin=dict(l=0, r=0, b=0, t=45),
+        height=650,
+        legend=dict(itemsizing="constant")
     )
     return fig
-
 def genera_dxf_edificio(dati, distinta):
     doc = ezdxf.new('R2010')
     msp = doc.modelspace()
@@ -4592,7 +4713,7 @@ with tab_carport:
         
         ris_calc = esegui_calcolo_carport(dati_carport)
         dati_carport.update(ris_calc)
-        
+        st.session_state['carport_ultimi'] = dati_carport
         st.write("---")
         
         col_dw_c1, col_dw_c2 = st.columns([1, 2])
