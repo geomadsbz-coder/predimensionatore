@@ -1358,6 +1358,94 @@ class _MeshBuilder3D:
                 hoverinfo="skip"
             ))
 
+OPZIONI_3D_TELAIO = ["Acciaio / Acciaio", "Acciaio / Legno", "Legno / Legno", "C.A.P. / Legno"]
+OPZIONI_3D_ELEMENTO = ["Legno", "Acciaio"]
+
+def _risolvi_materiali_3d(dati, prefisso="cap"):
+    """
+    Convenzione Telaio: 'Primo Materiale / Secondo Materiale' = 'Pilastro / Trave'.
+    Restituisce i materiali risolti per Pilastri, Travi, Arcarecci, Baraccatura e Controventi.
+    """
+    cat_default = str(dati.get("categoria_struttura", dati.get("tipo", ""))).lower()
+    is_acc_def = any(w in cat_default for w in ("acciaio", "metall", "profil", "stahl"))
+    is_bsh_def = "bsh" in cat_default
+
+    if is_bsh_def:
+        def_tel = "Acciaio / Legno"   # Pilastro in Acciaio / Trave in Legno BSH
+        def_arc = "Legno"
+    elif is_acc_def:
+        def_tel = "Acciaio / Acciaio" # Pilastro in Acciaio / Trave in Acciaio
+        def_arc = "Acciaio"
+    else:
+        def_tel = "Legno / Legno"     # Pilastro in Legno / Trave in Legno
+        def_arc = "Legno"
+
+    telaio_scelto = dati.get(f"{prefisso}_3d_telaio") or st.session_state.get(f"{prefisso}_3d_telaio", def_tel)
+    arc_scelto = dati.get(f"{prefisso}_3d_arcarecci") or st.session_state.get(f"{prefisso}_3d_arcarecci", def_arc)
+    bar_scelta = dati.get(f"{prefisso}_3d_baraccatura") or st.session_state.get(f"{prefisso}_3d_baraccatura", def_arc)
+    contr_scelto = dati.get(f"{prefisso}_3d_controventi") or st.session_state.get(f"{prefisso}_3d_controventi", "Acciaio")
+
+    parti = [p.strip().lower() for p in str(telaio_scelto).split("/")]
+    primo_pilastro = parti[0] if len(parti) >= 1 else "legno"
+    secondo_trave = parti[1] if len(parti) >= 2 else primo_pilastro
+
+    # 1° materiale -> PILASTRO (o Colonna)
+    if "c.a.p" in primo_pilastro or "cap" in primo_pilastro:
+        mat_pil = "cap"
+    elif "acciaio" in primo_pilastro:
+        mat_pil = "acciaio"
+    else:
+        mat_pil = "legno"
+
+    # 2° materiale -> TRAVE (Principale / Puntone / Capriata)
+    mat_tr = "acciaio" if "acciaio" in secondo_trave else "legno"
+
+    mat_arc = "acciaio" if str(arc_scelto).lower() == "acciaio" else "legno"
+    mat_bar = "acciaio" if str(bar_scelta).lower() == "acciaio" else "legno"
+    mat_contr = "acciaio" if str(contr_scelto).lower() == "acciaio" else "legno"
+
+    return {
+        "telaio_label": telaio_scelto,
+        "mat_pil": mat_pil,
+        "mat_tr": mat_tr,
+        "mat_arc": mat_arc,
+        "mat_bar": mat_bar,
+        "mat_contr": mat_contr,
+    }
+
+
+def render_selettore_materiali_3d(dati_target, prefisso="cap", con_baraccatura=True):
+    """Mostra i selettori materiali 3D con etichetta esplicita Pilastro / Trave."""
+    cfg_init = _risolvi_materiali_3d(dati_target, prefisso=prefisso)
+    idx_tel = OPZIONI_3D_TELAIO.index(cfg_init["telaio_label"]) if cfg_init["telaio_label"] in OPZIONI_3D_TELAIO else 2
+    idx_arc = 1 if cfg_init["mat_arc"] == "acciaio" else 0
+    idx_bar = 1 if cfg_init["mat_bar"] == "acciaio" else 0
+    idx_con = 1 if cfg_init["mat_contr"] == "acciaio" else 0
+
+    st.markdown("#### 🎨 Materiali Modello 3D")
+    if con_baraccatura:
+        c1, c2, c3, c4 = st.columns(4)
+        with c1:
+            sel_tel = st.selectbox("Telaio (Pilastro / Trave)", OPZIONI_3D_TELAIO, index=idx_tel, key=f"{prefisso}_3d_telaio")
+        with c2:
+            sel_arc = st.selectbox("Arcarecci", OPZIONI_3D_ELEMENTO, index=idx_arc, key=f"{prefisso}_3d_arcarecci")
+        with c3:
+            sel_bar = st.selectbox("Baraccatura Pareti", OPZIONI_3D_ELEMENTO, index=idx_bar, key=f"{prefisso}_3d_baraccatura")
+        with c4:
+            sel_con = st.selectbox("Controventi", OPZIONI_3D_ELEMENTO, index=idx_con, key=f"{prefisso}_3d_controventi")
+        dati_target[f"{prefisso}_3d_baraccatura"] = sel_bar
+    else:
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            sel_tel = st.selectbox("Telaio (Pilastro / Trave)", OPZIONI_3D_TELAIO, index=idx_tel, key=f"{prefisso}_3d_telaio")
+        with c2:
+            sel_arc = st.selectbox("Arcarecci", OPZIONI_3D_ELEMENTO, index=idx_arc, key=f"{prefisso}_3d_arcarecci")
+        with c3:
+            sel_con = st.selectbox("Controventi", OPZIONI_3D_ELEMENTO, index=idx_con, key=f"{prefisso}_3d_controventi")
+
+    dati_target[f"{prefisso}_3d_telaio"] = sel_tel
+    dati_target[f"{prefisso}_3d_arcarecci"] = sel_arc
+    dati_target[f"{prefisso}_3d_controventi"] = sel_con
 
 def genera_modello_3d(dati):
     fig = go.Figure()
@@ -1389,72 +1477,111 @@ def genera_modello_3d(dati):
     y_arc_start = -sbalzo_arc_sx
     y_arc_end = y_portali[-1] + sbalzo_arc_dx
 
-    # Sezioni reali (da risultati di calcolo o predimensionamento geometrico)
-    is_acciaio = any(w in categoria_struttura.lower() for w in ("acciaio", "metall", "profil"))
-    forma_def = "I" if is_acciaio else "rect"
+    # Materiali e sezioni reali selezionate per il 3D
+    mat3d = _risolvi_materiali_3d(dati, prefisso="cap")
+    mat_pil = mat3d["mat_pil"]
+    mat_tr = mat3d["mat_tr"]
+    mat_arc = mat3d["mat_arc"]
+    mat_bar = mat3d["mat_bar"]
+    mat_contr = mat3d["mat_contr"]
 
-    b_pil, h_pil, forma_pil = _estrai_sezione_3d(
+    # 1) Pilastri (Acciaio / Legno / C.A.P.)
+    b_pil, h_pil, _ = _estrai_sezione_3d(
         dati,
         ("sez_pilastro", "sezione_pilastro", "profilo_pilastro", "pilastro_sezione"),
-        def_b=0.20 if not is_acciaio else 0.18,
-        def_h=max(0.24, round(altezza_gronda / 16.0, 2)),
-        def_forma=forma_def
+        def_b=0.40 if mat_pil == "cap" else (0.18 if mat_pil == "acciaio" else 0.20),
+        def_h=0.40 if mat_pil == "cap" else max(0.24, round(altezza_gronda / 16.0, 2)),
+        def_forma="I" if mat_pil == "acciaio" else "rect"
     )
-    b_tr, h_tr, forma_tr = _estrai_sezione_3d(
+    if mat_pil == "cap":
+        forma_pil = "rect"
+        b_pil = max(0.35, b_pil)
+        h_pil = max(0.35, h_pil)
+        col_pil, lbl_pil = "#94A3B8", "Pilastri (C.A.P.)"
+    elif mat_pil == "acciaio":
+        forma_pil = "I"
+        col_pil, lbl_pil = "#3B6998", "Pilastri (Acciaio)"
+    else:
+        forma_pil = "rect"
+        col_pil, lbl_pil = "#B88246", "Pilastri (Legno BSH)"
+
+    # 2) Travi principali / Capriate (Acciaio / Legno)
+    forma_tr = "I" if mat_tr == "acciaio" else "rect"
+    b_tr, h_tr, _ = _estrai_sezione_3d(
         dati,
         ("sez_trave", "sezione_trave", "profilo_trave", "trave_sezione", "sez_puntone"),
-        def_b=0.16 if not is_acciaio else 0.16,
+        def_b=0.16,
         def_h=max(0.32, round((luce_totale / max(1, num_appoggi - 1)) / 22.0, 2)),
-        def_forma=forma_def
+        def_forma=forma_tr
     )
-    b_cat, h_cat, forma_cat = _estrai_sezione_3d(
-        dati,
-        ("sez_catena", "sezione_catena", "catena_sezione"),
-        def_b=0.16, def_h=max(0.24, round(luce_totale / 45.0, 2)), def_forma=forma_def
+    b_cat, h_cat, _ = _estrai_sezione_3d(
+        dati, ("sez_catena", "sezione_catena", "catena_sezione"),
+        def_b=0.16, def_h=max(0.24, round(luce_totale / 45.0, 2)), def_forma=forma_tr
     )
-    b_mon, h_mon, forma_mon = _estrai_sezione_3d(
-        dati,
-        ("sez_monaco", "sezione_monaco", "monaco_sezione"),
-        def_b=0.16, def_h=0.20, def_forma=forma_def
+    b_mon, h_mon, _ = _estrai_sezione_3d(
+        dati, ("sez_monaco", "sezione_monaco", "monaco_sezione"),
+        def_b=0.16, def_h=0.20, def_forma=forma_tr
     )
-    b_arc, h_arc, forma_arc = _estrai_sezione_3d(
+    if mat_tr == "acciaio":
+        col_tr, col_cat, col_mon = "#4A77A8", "#5B84B1", "#769ECB"
+        lbl_tr, lbl_cat, lbl_mon = "Travi / Puntoni (Acciaio)", "Catene (Acciaio)", "Monaci / Aste (Acciaio)"
+    else:
+        col_tr, col_cat, col_mon = "#C9965B", "#8E6234", "#A9743E"
+        lbl_tr, lbl_cat, lbl_mon = "Travi / Puntoni (Legno BSH)", "Catene (Legno BSH)", "Monaci / Aste (Legno BSH)"
+
+    # 3) Arcarecci (Legno / Acciaio)
+    forma_arc = "I" if mat_arc == "acciaio" else "rect"
+    b_arc, h_arc, _ = _estrai_sezione_3d(
         dati,
         ("sez_arcareccio", "sezione_arcareccio", "profilo_arcareccio", "arcareccio_sezione"),
-        def_b=0.10 if not is_acciaio else 0.08,
+        def_b=0.08 if mat_arc == "acciaio" else 0.10,
         def_h=max(0.16, round(max(luci_campate) / 22.0, 2)) if luci_campate else max(0.16, round(interasse_portali / 22.0, 2)),
-        def_forma=forma_def
+        def_forma=forma_arc
     )
-    b_mt, h_mt, forma_mt = _estrai_sezione_3d(
-        dati,
-        ("sez_montante_timpano", "sez_montante", "sezione_montante"),
-        def_b=0.14, def_h=0.22, def_forma=forma_def
-    )
+    col_arc = "#6B95C4" if mat_arc == "acciaio" else "#DFB47C"
+    lbl_arc = "Arcarecci (Acciaio)" if mat_arc == "acciaio" else "Arcarecci (Legno BSH)"
+
+    # 4) Baraccatura e Montanti (Legno / Acciaio)
+    forma_bar = "I" if mat_bar == "acciaio" else "rect"
     luce_rif_bar = max(luci_campate) if luci_campate else interasse_portali
-    b_bar, h_bar, forma_bar = _estrai_sezione_3d(
+    b_bar, h_bar, _ = _estrai_sezione_3d(
         dati,
         ("sez_baraccatura", "sezione_baraccatura", "sez_corrente_parete", "sezione_corrente_parete"),
-        def_b=0.10 if not is_acciaio else 0.08,
+        def_b=0.08 if mat_bar == "acciaio" else 0.10,
         def_h=max(0.10, round(luce_rif_bar / 42.0, 2)),
-        def_forma=forma_def
+        def_forma=forma_bar
     )
+    col_bar = "#5D8AA8" if mat_bar == "acciaio" else "#D49B54"
+    lbl_bar = "Baraccatura Pareti (Acciaio)" if mat_bar == "acciaio" else "Baraccatura Pareti (Legno BSH)"
 
-    # Palette in stile Autodesk Robot Structural Analysis Professional
-    col_legno_princ = "#C9965B"
-    col_legno_sec = "#DFB47C"
-    col_acciaio_princ = "#4A77A8"
-    col_acciaio_sec = "#6B95C4"
+    b_mt, h_mt, _ = _estrai_sezione_3d(
+        dati, ("sez_montante_timpano", "sez_montante", "sezione_montante"),
+        def_b=0.14, def_h=0.22, def_forma=forma_bar
+    )
+    forma_mt = forma_bar
 
-    mesh_pilastri = _MeshBuilder3D("#3B6998" if is_acciaio else "#B88246", "Pilastri")
-    mesh_travi = _MeshBuilder3D(col_acciaio_princ if is_acciaio else col_legno_princ, "Travi Principali / Puntoni")
-    mesh_catene = _MeshBuilder3D("#8E6234" if not is_acciaio else "#5B84B1", "Catene / Tiranti Capriata")
-    mesh_monaci = _MeshBuilder3D("#A9743E" if not is_acciaio else "#769ECB", "Monaci / Aste di Parete")
-    mesh_arcarecci = _MeshBuilder3D(col_acciaio_sec if is_acciaio else col_legno_sec, "Arcarecci")
-    mesh_baraccatura = _MeshBuilder3D("#5D8AA8" if is_acciaio else "#D49B54", "Baraccatura Pareti")
+    # 5) Controventi (Acciaio / Legno)
+    if mat_contr == "acciaio":
+        b_c_par, h_c_par = (0.032, 0.032)
+        b_c_cop, h_c_cop = (0.028, 0.028)
+        col_c_cop, col_c_par = "#0284C7", "#EA580C"
+        lbl_c_cop, lbl_c_par = "Controventi Copertura (Acciaio)", "Controventi Parete (Acciaio)"
+    else:
+        b_c_par, h_c_par = (0.10, 0.12)
+        b_c_cop, h_c_cop = (0.09, 0.11)
+        col_c_cop, col_c_par = "#2E8B57", "#B45309"
+        lbl_c_cop, lbl_c_par = "Controventi Copertura (Legno)", "Controventi Parete (Legno)"
+
+    mesh_pilastri = _MeshBuilder3D(col_pil, lbl_pil)
+    mesh_travi = _MeshBuilder3D(col_tr, lbl_tr)
+    mesh_catene = _MeshBuilder3D(col_cat, lbl_cat)
+    mesh_monaci = _MeshBuilder3D(col_mon, lbl_mon)
+    mesh_arcarecci = _MeshBuilder3D(col_arc, lbl_arc)
+    mesh_baraccatura = _MeshBuilder3D(col_bar, lbl_bar)
     mesh_mont_timp = _MeshBuilder3D("#5E8C9E", "Montanti Timpano")
     mesh_mont_long = _MeshBuilder3D("#4A7A8C", "Montanti Longitudinali")
-    mesh_contr_cop = _MeshBuilder3D("#2E8B57", "Controventi Copertura")
-    mesh_contr_par = _MeshBuilder3D("#D97724", "Controventi Parete")
-
+    mesh_contr_cop = _MeshBuilder3D(col_c_cop, lbl_c_cop)
+    mesh_contr_par = _MeshBuilder3D(col_c_par, lbl_c_par)
     if num_appoggi == 2:
         x_pilastri = [0.0, luce_totale]
     elif num_appoggi == 3:
@@ -1628,9 +1755,6 @@ def genera_modello_3d(dati):
         campate_controventi = [int(i) for i in raw_indici if isinstance(i, (int, float)) and 0 <= int(i) < num_campate]
     else:
         campate_controventi, _, _, _ = calcola_posizione_controventi(dati)
-
-    b_c_par, h_c_par = (0.032, 0.032) if is_acciaio else (0.10, 0.10)
-    b_c_cop, h_c_cop = (0.028, 0.028) if is_acciaio else (0.08, 0.08)
 
     def _nodi_falda_su_arcarecci(x_nodes_all, x_start, x_end, dy_camp, dz_falda):
         """Suddivide la falda sui nodi reali degli arcarecci per mantenere diagonali vicine a 45°."""
@@ -3580,6 +3704,7 @@ with tab_principale:
 
         st.markdown("---")
         st.markdown("### 🌐 Modello 3D Dinamico della Struttura")
+        render_selettore_materiali_3d(dati_ultimi, prefisso="cap", con_baraccatura=True)
         fig_3d = genera_modello_3d(dati)
         st.plotly_chart(fig_3d, use_container_width=True)
         
