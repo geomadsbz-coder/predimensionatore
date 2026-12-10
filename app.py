@@ -77,20 +77,27 @@ def azzera_dati(modulo="tutto"):
             if not match_mod:
                 continue
 
+        # Ignora pulsanti, download button e file uploader (gestiti dal reset_counter)
+        if any(w in k.lower() for w in ("download_", "btn_", "reset_", "calc_", "button", "uploader", "file_")):
+            continue
+
         val = st.session_state[k]
-        if isinstance(val, bool):
-            st.session_state[k] = False
-        elif isinstance(val, int):
-            st.session_state[k] = 0
-        elif isinstance(val, float):
-            st.session_state[k] = 0.0
-        elif isinstance(val, str):
-            # Per i menu a tendina (selectbox) elimina la chiave per riportarli alla 1ª voce senza errori
-            if any(w in k for w in ("tipo_", "cat_", "classe_", "pos_", "mod_", "terreno", "3d_")):
+        try:
+            if isinstance(val, bool):
+                # Rimuove la chiave: checkbox e toggle tornano a False senza toccare i pulsanti
                 st.session_state.pop(k, None)
+            elif isinstance(val, int):
+                st.session_state[k] = 0
+            elif isinstance(val, float):
+                st.session_state[k] = 0.0
+            elif isinstance(val, str):
+                if any(w in k for w in ("tipo_", "cat_", "classe_", "pos_", "mod_", "terreno", "3d_")):
+                    st.session_state.pop(k, None)
+                else:
+                    st.session_state[k] = ""
             else:
-                st.session_state[k] = ""
-        else:
+                st.session_state.pop(k, None)
+        except Exception:
             st.session_state.pop(k, None)
 
     # Imposta esplicitamente a 0 / "" tutti i campi predefiniti (fondamentale anche all'avvio)
