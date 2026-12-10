@@ -1410,35 +1410,87 @@ class _MeshBuilder3D:
 OPZIONI_3D_TELAIO = ["Acciaio / Acciaio", "Acciaio / Legno", "Legno / Legno", "C.A.P. / Legno"]
 OPZIONI_3D_ELEMENTO = ["Legno", "Acciaio"]
 
+def _rileva_mat_da_campi(dati, chiavi, default="legno"):
+    testo = " ".join(str(dati.get(k, "")) for k in chiavi if dati.get(k) is not None).lower()
+    if any(w in testo for w in ("c.a.p", "cap", "calcestruzzo", "cls", "c.a.")):
+        return "cap"
+    if any(w in testo for w in (
+        "acciaio", "metall", "profil", "stahl", "ipe", "hea", "heb", "hem",
+        "upn", "unp", "tubo", "tubolare", "c100", "c120", "c140", "c150",
+        "c180", "c200", "z150", "z200", "s235", "s275", "s355"
+    )):
+        return "acciaio"
+    if any(w in testo for w in ("legno", "bsh", "gl24", "gl28", "gl30", "gl32", "xlam", "x-lam", "clt", "abete", "larice", "c24")):
+        return "legno"
+    return default
+
+
 def _risolvi_materiali_3d(dati, prefisso="cap"):
     """
     Convenzione Telaio: 'Primo Materiale / Secondo Materiale' = 'Pilastro / Trave'.
-    Restituisce i materiali risolti per Pilastri, Travi, Arcarecci, Baraccatura e Controventi.
+    Dà priorità alla selezione corrente in st.session_state e rileva automaticamente i materiali
+    dalle sezioni/campi calcolati quando non c'è una scelta manuale.
     """
     cat_default = str(dati.get("categoria_struttura", dati.get("tipo", ""))).lower()
-    is_acc_def = any(w in cat_default for w in ("acciaio", "metall", "profil", "stahl"))
-    is_bsh_def = "bsh" in cat_default
+    base_str = "acciaio" if any(w in cat_default for w in ("acciaio", "metall", "profil", "stahl")) else "legno"
 
-    if is_bsh_def:
-        def_tel = "Acciaio / Legno"   # Pilastro in Acciaio / Trave in Legno BSH
-        def_arc = "Legno"
-    elif is_acc_def:
-        def_tel = "Acciaio / Acciaio" # Pilastro in Acciaio / Trave in Acciaio
-        def_arc = "Acciaio"
+    det_pil = _rileva_mat_da_campi(
+        dati,
+        ("mat_pilastro", "materiale_pilastro", "sez_pilastro", "sezione_pilastro", "profilo_pilastro", "categoria_struttura", "tipo"),
+        default=base_str
+    )
+    det_tr = _rileva_mat_da_campi(
+        dati,
+        ("mat_trave", "materiale_trave", "sez_trave", "sezione_trave", "profilo_trave", "sez_puntone", "categoria_struttura", "tipo"),
+        default=base_str
+    )
+    if det_tr == "cap":
+        det_tr = "legno"
+
+    if det_pil == "cap":
+        def_tel = "C.A.P. / Legno"
+    elif det_pil == "acciaio" and det_tr == "acciaio":
+        def_tel = "Acciaio / Acciaio"
+    elif det_pil == "acciaio" and det_tr == "legno":
+        def_tel = "Acciaio / Legno"
     else:
-        def_tel = "Legno / Legno"     # Pilastro in Legno / Trave in Legno
-        def_arc = "Legno"
+        def_tel = "Legno / Legno"
 
-    telaio_scelto = dati.get(f"{prefisso}_3d_telaio") or st.session_state.get(f"{prefisso}_3d_telaio", def_tel)
-    arc_scelto = dati.get(f"{prefisso}_3d_arcarecci") or st.session_state.get(f"{prefisso}_3d_arcarecci", def_arc)
-    bar_scelta = dati.get(f"{prefisso}_3d_baraccatura") or st.session_state.get(f"{prefisso}_3d_baraccatura", def_arc)
-    contr_scelto = dati.get(f"{prefisso}_3d_controventi") or st.session_state.get(f"{prefisso}_3d_controventi", "Acciaio")
+    det_arc = _rileva_mat_da_campi(
+        dati,
+        ("mat_arcareccio", "mat_arcarecci", "materiale_arcarecci", "tipo_arcarecci", "sez_arcareccio", "sez_arc", "sezione_arcareccio"),
+        default=det_tr
+    )
+    if det_arc == "cap":
+        det_arc = det_tr
+    def_arc = "Acciaio" if det_arc == "acciaio" else "Legno"
+
+    det_bar = _rileva_mat_da_campi(
+        dati,
+        ("mat_baraccatura", "materiale_baraccatura", "tipo_baraccatura", "sez_baraccatura", "sezione_baraccatura", "sez_corrente_parete", "sezione_corrente_parete"),
+        default=det_arc
+    )
+    if det_bar == "cap":
+        det_bar = det_arc
+    def_bar = "Acciaio" if det_bar == "acciaio" else "Legno"
+
+    det_con = _rileva_mat_da_campi(
+        dati,
+        ("mat_controventi", "materiale_controventi", "tipo_controventi", "cv_falda", "cv_vert"),
+        default="acciaio"
+    )
+    def_con = "Legno" if det_con == "legno" else "Acciaio"
+
+    # Priorità assoluta alla scelta UI corrente in st.session_state rispetto a valori vecchi in dati
+    telaio_scelto = st.session_state.get(f"{prefisso}_3d_telaio") or dati.get(f"{prefisso}_3d_telaio") or def_tel
+    arc_scelto = st.session_state.get(f"{prefisso}_3d_arcarecci") or dati.get(f"{prefisso}_3d_arcarecci") or def_arc
+    bar_scelta = st.session_state.get(f"{prefisso}_3d_baraccatura") or dati.get(f"{prefisso}_3d_baraccatura") or def_bar
+    contr_scelto = st.session_state.get(f"{prefisso}_3d_controventi") or dati.get(f"{prefisso}_3d_controventi") or def_con
 
     parti = [p.strip().lower() for p in str(telaio_scelto).split("/")]
     primo_pilastro = parti[0] if len(parti) >= 1 else "legno"
     secondo_trave = parti[1] if len(parti) >= 2 else primo_pilastro
 
-    # 1° materiale -> PILASTRO (o Colonna)
     if "c.a.p" in primo_pilastro or "cap" in primo_pilastro:
         mat_pil = "cap"
     elif "acciaio" in primo_pilastro:
@@ -1446,12 +1498,10 @@ def _risolvi_materiali_3d(dati, prefisso="cap"):
     else:
         mat_pil = "legno"
 
-    # 2° materiale -> TRAVE (Principale / Puntone / Capriata)
     mat_tr = "acciaio" if "acciaio" in secondo_trave else "legno"
-
-    mat_arc = "acciaio" if str(arc_scelto).lower() == "acciaio" else "legno"
-    mat_bar = "acciaio" if str(bar_scelta).lower() == "acciaio" else "legno"
-    mat_contr = "acciaio" if str(contr_scelto).lower() == "acciaio" else "legno"
+    mat_arc = "acciaio" if str(arc_scelto).strip().lower() == "acciaio" else "legno"
+    mat_bar = "acciaio" if str(bar_scelta).strip().lower() == "acciaio" else "legno"
+    mat_contr = "acciaio" if str(contr_scelto).strip().lower() == "acciaio" else "legno"
 
     return {
         "telaio_label": telaio_scelto,
