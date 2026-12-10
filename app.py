@@ -883,6 +883,78 @@ def crea_documento_con_carta_intestata():
         return doc
 
     return Document()
+
+def inserisci_modello_3d_in_word(doc, fig, didascalia="Modello 3D Strutturale — Sezioni Reali"):
+    """
+    Converte una figura 3D Plotly in immagine PNG ad alta risoluzione con sfondo bianco
+    adatto alla stampa su carta intestata e la inserisce centrata nella relazione Word.
+    """
+    if fig is None:
+        return
+    try:
+        from docx.shared import Cm, Pt, RGBColor
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+        fig_print = go.Figure(fig)
+        fig_print.update_layout(
+            paper_bgcolor="white",
+            plot_bgcolor="white",
+            font=dict(color="#1E293B", size=13),
+            title=dict(font=dict(color="#0F172A", size=16)),
+            legend=dict(
+                bgcolor="rgba(255,255,255,0.92)",
+                bordercolor="#CBD5E1",
+                borderwidth=1,
+                font=dict(color="#1E293B", size=11)
+            ),
+            scene=dict(
+                bgcolor="white",
+                xaxis=dict(
+                    backgroundcolor="rgb(248, 250, 252)",
+                    gridcolor="rgb(203, 213, 225)",
+                    showbackground=True,
+                    zerolinecolor="rgb(148, 163, 184)",
+                    color="#1E293B"
+                ),
+                yaxis=dict(
+                    backgroundcolor="rgb(248, 250, 252)",
+                    gridcolor="rgb(203, 213, 225)",
+                    showbackground=True,
+                    zerolinecolor="rgb(148, 163, 184)",
+                    color="#1E293B"
+                ),
+                zaxis=dict(
+                    backgroundcolor="rgb(241, 245, 249)",
+                    gridcolor="rgb(203, 213, 225)",
+                    showbackground=True,
+                    zerolinecolor="rgb(148, 163, 184)",
+                    color="#1E293B"
+                ),
+            ),
+            margin=dict(l=10, r=10, t=50, b=10)
+        )
+
+        img_bytes = fig_print.to_image(format="png", width=1400, height=900, scale=2)
+        img_stream = io.BytesIO(img_bytes)
+
+        p_img = doc.add_paragraph()
+        p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_img.paragraph_format.space_before = Pt(8)
+        p_img.paragraph_format.space_after = Pt(3)
+        p_img.paragraph_format.keep_with_next = True
+        run_img = p_img.add_run()
+        run_img.add_picture(img_stream, width=Cm(16.5))
+
+        if didascalia:
+            p_cap = doc.add_paragraph()
+            p_cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_cap.paragraph_format.space_after = Pt(10)
+            run_cap = p_cap.add_run(didascalia)
+            run_cap.italic = True
+            run_cap.font.size = Pt(9.5)
+            run_cap.font.color.rgb = RGBColor(90, 90, 90)
+    except Exception as err_img:
+        doc.add_paragraph(f"[Vista 3D non disponibile nell'export: {err_img}]")
     
 def genera_word_report(dati, distinta, logistica):
     try:
@@ -1003,6 +1075,14 @@ def genera_word_report(dati, distinta, logistica):
     doc.add_paragraph(f"Classe di Servizio (Strutture in Legno): {dati.get('classe_servizio', 'Classe 2')}")
     doc.add_paragraph(f"Ciclo Verniciatura: {dati.get('dettaglio_verniciatura')}")
     doc.add_paragraph(dati.get('note_tecniche', 'N.D.'))
+
+    doc.add_heading("Schema Tridimensionale della Struttura", level=2)
+    fig_3d_word = genera_modello_3d(dati)
+    inserisci_modello_3d_in_word(
+        doc,
+        fig_3d_word,
+        didascalia=f"Modello 3D Strutturale — {dati.get('tipo_copertura', '')} ({dati.get('luce_totale', '')} x {dati.get('lunghezza_portali', dati.get('lunghezza_edificio', ''))} m)"
+    )
     
     file_stream = io.BytesIO()
     doc.save(file_stream)
@@ -1743,6 +1823,14 @@ def genera_word_xlam(dati):
         doc.add_paragraph(f"Strato carbonizzato rimosso (d_ef): {dati['d_ef']:.1f} mm")
         doc.add_paragraph(f"Tensioni sotto carico di fuoco σ_m,fi,d = {dati['sigma_m_fi']:.2f} MPa (Resistenza f_md,fi = {dati['f_md_fi']:.2f} MPa) -> VERIFICATO")
 
+    doc.add_heading("Schema Tridimensionale del Carport", level=2)
+    fig_3d_cp_word = genera_modello_3d_carport(dati)
+    inserisci_modello_3d_in_word(
+        doc,
+        fig_3d_cp_word,
+        didascalia=f"Modello 3D Strutturale Carport — {dati.get('modello', '')} ({dati.get('larghezza', '')} x {dati.get('lunghezza_totale', '')} m)"
+    )
+    
     file_stream = io.BytesIO()
     doc.save(file_stream)
     file_stream.seek(0)
