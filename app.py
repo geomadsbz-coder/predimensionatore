@@ -3704,8 +3704,8 @@ with tab_principale:
 
         st.markdown("---")
         st.markdown("### 🌐 Modello 3D Dinamico della Struttura")
-        render_selettore_materiali_3d(dati_ultimi, prefisso="cap", con_baraccatura=True)
-        fig_3d = genera_modello_3d(dati)
+        render_selettore_materiali_3d(st.session_state['dati_ultimi'], prefisso="cap", con_baraccatura=True)
+        fig_3d = genera_modello_3d(st.session_state['dati_ultimi'])
         st.plotly_chart(fig_3d, use_container_width=True)
         
         st.markdown("---")
