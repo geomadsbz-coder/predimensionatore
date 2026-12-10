@@ -884,10 +884,124 @@ def crea_documento_con_carta_intestata():
 
     return Document()
 
+def _render_modello_3d_matplotlib_png(fig):
+    """Renderizza in PNG ad alta risoluzione (240 DPI) le mesh solide 3D e gli spigoli di una figura Plotly."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import matplotlib.colors as mcolors
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection, Line3DCollection
+    from matplotlib.patches import Patch
+
+    fig_m = plt.figure(figsize=(10.5, 6.8), dpi=240)
+    ax = fig_m.add_subplot(111, projection="3d")
+    fig_m.patch.set_facecolor("white")
+    ax.set_facecolor("white")
+
+    all_x, all_y, all_z = [], [], []
+    legend_handles = []
+    light_dir = np.array([0.45, -0.55, 0.70], dtype=float)
+    light_dir /= np.linalg.norm(light_dir)
+
+    for trace in fig.data:
+        t_type = getattr(trace, "type", "")
+        if t_type == "mesh3d":
+            vx = np.asarray(trace.x, dtype=float)
+            vy = np.asarray(trace.y, dtype=float)
+            vz = np.asarray(trace.z, dtype=float)
+            ti = np.asarray(trace.i, dtype=int)
+            tj = np.asarray(trace.j, dtype=int)
+            tk = np.asarray(trace.k, dtype=int)
+            if len(vx) == 0 or len(ti) == 0:
+                continue
+
+            all_x.extend([float(vx.min()), float(vx.max())])
+            all_y.extend([float(vy.min()), float(vy.max())])
+            all_z.extend([float(vz.min()), float(vz.max())])
+
+            p0 = np.column_stack([vx[ti], vy[ti], vz[ti]])
+            p1 = np.column_stack([vx[tj], vy[tj], vz[tj]])
+            p2 = np.column_stack([vx[tk], vy[tk], vz[tk]])
+            verts = np.stack([p0, p1, p2], axis=1)
+
+            normals = np.cross(p1 - p0, p2 - p0)
+            norms_len = np.linalg.norm(normals, axis=1, keepdims=True)
+            norms_len[norms_len < 1e-12] = 1.0
+            normals /= norms_len
+            intensity = 0.62 + 0.38 * np.abs(normals @ light_dir)
+
+            base_rgb = np.array(mcolors.to_rgb(trace.color or "#4A77A8"))
+            face_colors = np.clip(intensity[:, None] * base_rgb[None, :], 0.0, 1.0)
+
+            poly = Poly3DCollection(verts, facecolors=face_colors, edgecolor="none", alpha=0.98)
+            ax.add_collection3d(poly)
+
+            nome_tr = getattr(trace, "name", "")
+            if nome_tr and getattr(trace, "showlegend", True):
+                legend_handles.append(
+                    Patch(facecolor=base_rgb, edgecolor="#334155", linewidth=0.5, label=nome_tr)
+                )
+
+        elif t_type == "scatter3d" and getattr(trace, "mode", "") == "lines":
+            segs = []
+            curr = []
+            for x_v, y_v, z_v in zip(trace.x, trace.y, trace.z):
+                if x_v is None or y_v is None or z_v is None:
+                    if len(curr) >= 2:
+                        segs.append(np.array(curr, dtype=float))
+                    curr = []
+                else:
+                    curr.append([float(x_v), float(y_v), float(z_v)])
+            if len(curr) >= 2:
+                segs.append(np.array(curr, dtype=float))
+            if segs:
+                lc = Line3DCollection(segs, colors="#1E293B", linewidths=0.42, alpha=0.72)
+                ax.add_collection3d(lc)
+
+    if all_x and all_y and all_z:
+        xmin, xmax = min(all_x), max(all_x)
+        ymin, ymax = min(all_y), max(all_y)
+        zmin, zmax = min(all_z), max(all_z)
+        dx = max(0.5, xmax - xmin)
+        dy = max(0.5, ymax - ymin)
+        dz = max(0.5, zmax - zmin)
+        ax.set_xlim(xmin - 0.03 * dx, xmax + 0.03 * dx)
+        ax.set_ylim(ymin - 0.03 * dy, ymax + 0.03 * dy)
+        ax.set_zlim(0.0, zmax + 0.05 * dz)
+        ax.set_box_aspect((dx, dy, dz))
+
+    ax.view_init(elev=24, azim=-52)
+    ax.set_xlabel("Larghezza X (m)", fontsize=8.5, labelpad=6, color="#1E293B")
+    ax.set_ylabel("Lunghezza Y (m)", fontsize=8.5, labelpad=6, color="#1E293B")
+    ax.set_zlabel("Altezza Z (m)", fontsize=8.5, labelpad=6, color="#1E293B")
+    ax.tick_params(labelsize=7.5, colors="#475569")
+
+    for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
+        axis.pane.set_facecolor((0.97, 0.98, 0.99, 1.0))
+        axis.pane.set_edgecolor((0.82, 0.86, 0.90, 1.0))
+
+    if legend_handles:
+        ax.legend(
+            handles=legend_handles,
+            loc="upper left",
+            bbox_to_anchor=(0.01, 0.99),
+            fontsize=7.5,
+            frameon=True,
+            facecolor="white",
+            edgecolor="#CBD5E1"
+        )
+
+    plt.tight_layout()
+    buf = io.BytesIO()
+    fig_m.savefig(buf, format="png", dpi=240, bbox_inches="tight", facecolor="white")
+    plt.close(fig_m)
+    return buf.getvalue()
+
+
 def inserisci_modello_3d_in_word(doc, fig, didascalia="Modello 3D Strutturale â€” Sezioni Reali"):
     """
     Converte una figura 3D Plotly in immagine PNG ad alta risoluzione con sfondo bianco
-    adatto alla stampa su carta intestata e la inserisce centrata nella relazione Word.
+    e la inserisce centrata nella relazione Word (con fallback nativo Matplotlib senza Chrome).
     """
     if fig is None:
         return
@@ -895,46 +1009,25 @@ def inserisci_modello_3d_in_word(doc, fig, didascalia="Modello 3D Strutturale â€
         from docx.shared import Cm, Pt, RGBColor
         from docx.enum.text import WD_ALIGN_PARAGRAPH
 
-        fig_print = go.Figure(fig)
-        fig_print.update_layout(
-            paper_bgcolor="white",
-            plot_bgcolor="white",
-            font=dict(color="#1E293B", size=13),
-            title=dict(font=dict(color="#0F172A", size=16)),
-            legend=dict(
-                bgcolor="rgba(255,255,255,0.92)",
-                bordercolor="#CBD5E1",
-                borderwidth=1,
-                font=dict(color="#1E293B", size=11)
-            ),
-            scene=dict(
-                bgcolor="white",
-                xaxis=dict(
-                    backgroundcolor="rgb(248, 250, 252)",
-                    gridcolor="rgb(203, 213, 225)",
-                    showbackground=True,
-                    zerolinecolor="rgb(148, 163, 184)",
-                    color="#1E293B"
+        img_bytes = None
+        try:
+            fig_print = go.Figure(fig)
+            fig_print.update_layout(
+                paper_bgcolor="white",
+                plot_bgcolor="white",
+                font=dict(color="#1E293B", size=13),
+                scene=dict(
+                    bgcolor="white",
+                    xaxis=dict(backgroundcolor="rgb(248, 250, 252)", gridcolor="rgb(203, 213, 225)", showbackground=True, color="#1E293B"),
+                    yaxis=dict(backgroundcolor="rgb(248, 250, 252)", gridcolor="rgb(203, 213, 225)", showbackground=True, color="#1E293B"),
+                    zaxis=dict(backgroundcolor="rgb(241, 245, 249)", gridcolor="rgb(203, 213, 225)", showbackground=True, color="#1E293B"),
                 ),
-                yaxis=dict(
-                    backgroundcolor="rgb(248, 250, 252)",
-                    gridcolor="rgb(203, 213, 225)",
-                    showbackground=True,
-                    zerolinecolor="rgb(148, 163, 184)",
-                    color="#1E293B"
-                ),
-                zaxis=dict(
-                    backgroundcolor="rgb(241, 245, 249)",
-                    gridcolor="rgb(203, 213, 225)",
-                    showbackground=True,
-                    zerolinecolor="rgb(148, 163, 184)",
-                    color="#1E293B"
-                ),
-            ),
-            margin=dict(l=10, r=10, t=50, b=10)
-        )
+                margin=dict(l=10, r=10, t=50, b=10)
+            )
+            img_bytes = fig_print.to_image(format="png", width=1400, height=900, scale=2)
+        except Exception:
+            img_bytes = _render_modello_3d_matplotlib_png(fig)
 
-        img_bytes = fig_print.to_image(format="png", width=1400, height=900, scale=2)
         img_stream = io.BytesIO(img_bytes)
 
         p_img = doc.add_paragraph()
