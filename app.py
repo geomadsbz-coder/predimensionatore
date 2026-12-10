@@ -16,76 +16,99 @@ import pandas as pd
 
 # --- FUNZIONE GLOBALE DI RESET DATI TRAMITE CALLBACK ---
 def azzera_dati(modulo="tutto"):
-    # Definisci i valori de default esatti per ogni widget standard
-    defaults_principale = {
-        'maps_url_ui': "", 'comune_cantiere_ui': "", 'lunghezza_edificio_ui': 25.0,
-        'interasse_portali_ui': 5.0, 'luce_totale_ui': 39.6, 'altezza_gronda_ui': 9.0,
-        'inclinazione_gradi_ui': 10.0, 'tipo_copertura_ui': "Bi-falda", 'cat_strutt': "Portali ad anima piena",
-        'tipo_travatura': "Bi-falda semplice", 'num_appoggi': 3,
-        'pos_arcarecci': "Sopra i telai (Continuo)", 'tipo_isolante': "PIR / PUR",
-        'spessore_panni_pir': 50, 'spessore_panni_lana': 100, 'impianto_fv': False,
-        'carico_aggiuntivo': 0.0, 'qsk_man_ui': 0.0, 'vento_man_ui': 0.0,
-        'accumulo_neve_attivo': False, 'tipo_ostacolo_neve': "Parapetto",
-        'h_ostacolo_neve': 1.0, 'tipo_isolante_parete': "PIR / PUR",
-        'spessore_parete_pir': 50, 'spessore_parete_lana': 80,
-        'classe_fuoco_ui': "R 60", 'classe_servizio_ui': "Classe 2 (Umidità < 85%)",
-        'testo_commerciale': ""
-    }
-    
-    defaults_xlam = {
-        'maps_url_xlam': "", 'comune_xlam': "", 'luce_xlam_ui': 5.0,
-        'sbalzo_sx_xlam_ui': 0.0, 'sbalzo_dx_xlam_ui': 0.0,
-        'q_k_xlam': 2.0, 'qs_k_xlam': 0.0,
-        'chk_acc_xlam': False, 'tipo_ost_xlam': "Parapetto", 'h_ost_xlam': 1.0,
-        'limite_w_inst_ui': 300, 'limite_w_netfin_ui': 300,
-        'limite_w_fin_ui': 250, 'xlam_fuoco': "R 0"
-    }
-    
-    defaults_travi = {
-        'mat_trave_ui': "Acciaio", 'grado_acc_ui': "S275", 'classe_legno_ui': "GL24h",
-        'essenza_legno_ui': "Abete", 'luce_tr': 5.0,
-        'usa_xlam_ui': False, 'q_distr_man': 0.0, 'usa_storico_ui': False,
-        'f_conc_man': 0.0, 'pos_f_conc': 2.5
-    }
-    
-    defaults_carport = {
-        'mod_carport': "SC-L3 (Stahl-Stahl)", 'maps_url_cp': "", 'comune_cp': "",
-        'larghezza_carport': 10.0, 'passo_telai_carport': 5.0,
-        'num_campate_carport': 5, 'g1_carport': 0.15, 'g2_carport': 0.20,
-        'neve_cp_man': 0.0, 'vento_cp_man': 0.0,
-        'tipo_terreno_ui': "Medio (Sabbie, Argille normali) ~ 1.5 daN/cm²"
+    """
+    Azzera completamente tutti gli input numerici (0.0 / 0), i campi testo (""),
+    i flag booleani (False), i file caricati e i risultati calcolati.
+    """
+    # 1. Chiavi dei risultati calcolati e stati interni da eliminare
+    chiavi_risultati = (
+        "dati_ultimi", "carport_ultimi", "xlam_ultimi", "pf_ultimi", "travi_ultime",
+        "risultati_capannone", "risultati_xlam", "risultati_pf", "risultati_travi", "risultati_carport",
+        "distinta_ultimi", "logistica_ultimi", "controventi_ultimi", "testo_estratto_file"
+    )
+
+    # 2. Valori zero per tutti i campi principali delle 5 sezioni
+    zero_principal = {
+        "maps_url_ui": "", "comune_cantiere_ui": "", "quota_cantiere_ui": 0.0,
+        "note_progetto_ui": "", "testo_commerciale": "",
+        "tempo_edificio_ui": 0.0, "interasse_portali_ui": 0.0,
+        "luce_totale_ui": 0.0, "altezza_gronda_ui": 0.0, "hill_gradi_ui": 0.0,
+        "num_appoggi": 0, "num_campate_ui": 0, "num_campate": 0,
+        "sbalzo_sx_ui": 0.0, "sbalzo_dx_ui": 0.0,
+        "sbalzo_arcarecci_sx": 0.0, "sbalzo_arcarecci_dx": 0.0,
+        "spessore_panni_pir": 0, "spessore_panni_lana": 0,
+        "spessore_parete_pir": 0, "spessore_parete_lana": 0,
+        "impianto_fv": False, "carico_agiuntivo": 0.0, "carico_aggiuntivo": 0.0,
+        "qsk_man_ui": 0.0, "vento_man_ui": 0.0,
+        "accumulo_neve_attivo": False, "h_ostacolo_neve": 0.0,
     }
 
-    if modulo in ["principale", "tutto"]:
-        for k, v in defaults_principale.items():
-            if k in st.session_state:
-                st.session_state[k] = v
-        if 'dati_ultimi' in st.session_state:
-            del st.session_state['dati_ultimi']
+    zero_carport = {
+        "maps_url_cp": "", "comune_cp": "", "quota_cp_ui": 0.0,
+        "larghezza_carport": 0.0, "passo_telai_carport": 0.0, "num_campate_carport": 0,
+        "g1_carport": 0.0, "g2_carport": 0.0, "neve_cp_man": 0.0, "vento_cp_man": 0.0,
+    }
 
-    if modulo in ["xlam", "tutto"]:
-        for k, v in defaults_xlam.items():
-            if k in st.session_state:
-                st.session_state[k] = v
-        if 'xlam_ultimi' in st.session_state:
-            del st.session_state['xlam_ultimi']
-        st.session_state['carichi_g2_xlam'] = pd.DataFrame([
-            {"Descrizione": "Massetto e pavimentazione", "Carico [kN/m²]": 1.5},
-            {"Descrizione": "Impianti e controsoffitto", "Carico [kN/m²]": 0.5}
-        ])
+    zero_solai_travi = {
+        "luce_xlam": 0.0, "interasse_xlam": 0.0, "g1_xlam": 0.0, "g2_xlam": 0.0, "qk_xlam": 0.0,
+        "luce_pf": 0.0, "interasse_pf": 0.0, "g1_pf": 0.0, "g2_pf": 0.0, "qk_pf": 0.0,
+        "luce_trave": 0.0, "interasse_trave": 0.0, "g1_trave": 0.0, "g2_trave": 0.0, "qk_trave": 0.0,
+    }
 
-    if modulo in ["travi", "tutto"]:
-        for k, v in defaults_travi.items():
-            if k in st.session_state:
-                st.session_state[k] = v
-        if 'travi_storico' in st.session_state:
-            del st.session_state['travi_storico']
+    prefissi_moduli = {
+        "principal": ("maps_url_ui", "comune_cantiere_ui", "quota_cantiere_ui", "luce_", "altezza_", "hill_", "interasse_", "num_campate", "sbalzo_", "campata_", "spessore_", "carico_", "qsk_", "vento_", "h_ostacolo", "tempo_edificio", "testo_", "note_"),
+        "xlam": ("xlam_", "_xlam"),
+        "pf": ("pf_", "_pf"),
+        "travi": ("trave_", "travi_", "_trave", "_travi"),
+        "carport": ("cp_", "carport_", "_cp", "_cp_ui"),
+    }
 
-    if modulo in ["carport", "tutto"]:
-        for k, v in defaults_carport.items():
-            if k in st.session_state:
-                st.session_state[k] = v
+    # Elimina risultati salvati
+    for k_res in chiavi_risultati:
+        if modulo == "tutto" or any(p.strip("_") in k_res for p in prefissi_moduli.get(modulo, ())):
+            st.session_state.pop(k_res, None)
 
+    # Pulizia dinamica di tutte le chiavi già presenti in session_state
+    for k in list(st.session_state.keys()):
+        if k in ("app_inizializzata", "reset_counter"):
+            continue
+        if modulo != "tutto":
+            match_mod = any(k.startswith(p) or k.endswith(p) for p in prefissi_moduli.get(modulo, ()))
+            if not match_mod:
+                continue
+
+        val = st.session_state[k]
+        if isinstance(val, bool):
+            st.session_state[k] = False
+        elif isinstance(val, int):
+            st.session_state[k] = 0
+        elif isinstance(val, float):
+            st.session_state[k] = 0.0
+        elif isinstance(val, str):
+            # Per i menu a tendina (selectbox) elimina la chiave per riportarli alla 1ª voce senza errori
+            if any(w in k for w in ("tipo_", "cat_", "classe_", "pos_", "mod_", "terreno", "3d_")):
+                st.session_state.pop(k, None)
+            else:
+                st.session_state[k] = ""
+        else:
+            st.session_state.pop(k, None)
+
+    # Imposta esplicitamente a 0 / "" tutti i campi predefiniti (fondamentale anche all'avvio)
+    if modulo in ("tutto", "principal"):
+        st.session_state.update(zero_principal)
+    if modulo in ("tutto", "carport"):
+        st.session_state.update(zero_carport)
+    if modulo in ("tutto", "xlam", "pf", "travi"):
+        st.session_state.update(zero_solai_travi)
+
+    # Incrementa il contatore per svuotare tutti i st.file_uploader
+    st.session_state["reset_counter"] = int(st.session_state.get("reset_counter", 0)) + 1
+
+
+# Esegue l'azzeramento automatico al primo avvio del programma
+if "app_inizializzata" not in st.session_state:
+    azzera_dati("tutto")
+    st.session_state["app_inizializzata"] = True
 
 # --- GESTIONE SALVATAGGIO PROGETTI (FILE LOCALI) ---
 class NpEncoder(json.JSONEncoder):
