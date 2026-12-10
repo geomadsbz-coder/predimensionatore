@@ -798,70 +798,327 @@ def calcola_distinta_elementi(dati):
         "tot_montanti_longitudinali": tot_montanti_longitudinali
     }
 
+def _stima_sezione_e_peso_lineare(dati, chiavi_sez, default_b_m, default_h_m, is_acciaio_default=False):
+    """Estrae dimensioni d'ingombro (b, h in metri) e peso lineare (kg/m) reali dell'elemento."""
+    testo_sez = ""
+    for k in chiavi_sez:
+        val = dati.get(k)
+        if val:
+            testo_sez = str(val).strip()
+            break
+
+    t_low = testo_sez.lower()
+    is_acc = is_acciaio_default or any(w in t_low for w in ("ipe", "hea", "heb", "hem", "upn", "unp", "tubo", "c", "z", "acciaio"))
+
+    m_prof = re.search(r"\b(ipe|hea|heb|hem|upn)\s*(\d{2,3})\b", t_low)
+    if m_prof:
+        serie = m_prof.group(1)
+        num = int(m_prof.group(2))
+        h_m = num / 1000.0
+        b_m = h_m if serie in ("hea", "heb", "hem") else max(0.08, h_m * 0.52)
+        if serie == "ipe":
+            peso_m = 0.145 * num - 6.0 if num >= 160 else 0.11 * num
+        elif serie == "hea":
+            peso_m = 0.28 * num - 12.0 if num <= 300 else 0.36 * num
+        elif serie == "heb":
+            peso_m = 0.38 * num - 14.0
+        else:
+            peso_m = 0.16 * num
+        return max(0.06, b_m), max(0.08, h_m), max(8.0, peso_m)
+
+    m_rect = re.search(r"(\d+(?:[.,]\d+)?)\s*[xX×*]\s*(\d+(?:[.,]\d+)?)", t_low)
+    if m_rect:
+        v1 = float(m_rect.group(1).replace(",", "."))
+        v2 = float(m_rect.group(2).replace(",", "."))
+        if v1 > 35 or v2 > 50:
+            b_m, h_m = v1 / 1000.0, v2 / 1000.0
+        else:
+            b_m, h_m = v1 / 100.0, v2 / 100.0
+        if is_acc:
+            peso_m = max(8.0, b_m * h_m * 7850.0 * 0.18)
+        else:
+            peso_m = b_m * h_m * 500.0
+        return max(0.06, b_m), max(0.08, h_m), max(6.0, peso_m)
+
+    if is_acc:
+        peso_m = max(12.0, default_b_m * default_h_m * 7850.0 * 0.16)
+    else:
+        peso_m = default_b_m * default_h_m * 500.0
+    return default_b_m, default_h_m, peso_m
+
+
 def calcola_logistica_trasporti(dati, distinta):
-    luce = dati['luce_totale']
-    h_colmo = dati['altezza_colmo']
-    h_gronda = dati['altezza_gronda']
-    num_telai = distinta['num_telai']
-    num_pilastri = distinta['num_pilastri_totali']
-    num_travi_falda = distinta['num_travi_falda']
-    categoria_struttura = dati.get('categoria_struttura', 'Portali ad anima piena')
-    tipo_copertura = dati.get('tipo_copertura', 'Bi-falda')
-    
+    """
+    Piano logistico e ottimizzazione carichi (Consolidamento Multi-Criterio):
+    combina elementi strutturali, profili secondari, rivestimenti e accessori sugli stessi automezzi
+    verificando lunghezza utile (13,60 m + sbalzo Art. 61 CDS vs Eccezionale), portata utile (24.000 kg)
+    e volume geometrico utile del cassone (13,60 x 2,45 x 2,65 m).
+    """
+    luce = float(dati.get('luce_totale', 15.0))
+    h_colmo = float(dati.get('altezza_colmo', 6.5))
+    h_gronda = float(dati.get('altezza_gronda', 5.0))
+    interasse = float(dati.get('interasse_portali', 5.0))
+    num_telai = int(distinta.get('num_telai', 4))
+    num_pilastri = int(distinta.get('num_pilastri_totali', num_telai * 2))
+    num_travi_falda = int(distinta.get('num_travi_falda', num_telai * 2))
+    categoria_struttura = str(dati.get('categoria_struttura', 'Portali ad anima piena'))
+    tipo_copertura = str(dati.get('tipo_copertura', 'Bi-falda'))
+
+    cat_low = categoria_struttura.lower()
+    is_acc_str = any(w in cat_low for w in ("acciaio", "metall", "reticolar"))
+
     if tipo_copertura == "Mono-falda":
         sviluppo_falda = math.sqrt(luce**2 + (h_colmo - h_gronda)**2)
     else:
-        sviluppo_falda = math.sqrt((luce/2)**2 + (h_colmo - h_gronda)**2)
+        sviluppo_falda = math.sqrt((luce / 2.0)**2 + (h_colmo - h_gronda)**2)
 
-    if categoria_struttura == "Portali ad anima piena":
-        max_lunghezza_trave = sviluppo_falda
-    elif categoria_struttura in ["Capriate", "Travi Reticolari"]:
-        max_lunghezza_trave = 12.0
+    if categoria_struttura in ["Capriate", "Travi Reticolari"] and sviluppo_falda > 13.5:
+        max_lunghezza_trave = min(13.50, sviluppo_falda / 2.0)
+        moltiplicatore_conci_trave = 2
     else:
         max_lunghezza_trave = sviluppo_falda
+        moltiplicatore_conci_trave = 1
 
-    if max_lunghezza_trave <= 16.50: mezzo_travi = "Autoarticolato / Bilico standard Art. 61 CDS (L max 16,50m)"
-    elif max_lunghezza_trave <= 18.75: mezzo_travi = "Autotreno standard Art. 61 CDS (L max 18,75m)"
-    elif max_lunghezza_trave <= 25.0: mezzo_travi = "Trasporto Eccezionale - Bilico allungabile (L > 16,50m)"
-    elif max_lunghezza_trave <= 33.5: mezzo_travi = "Trasporto Eccezionale - Rimorchio speciale (L > 25m con autorizzazione)"
-    else: mezzo_travi = "Trasporto Eccezionale - Convoglio eccezionale con scorta tecnica"
-
-    if categoria_struttura == "Portali ad anima piena":
-        b_m = dati.get('b_trave_legno_cm', 20) / 100.0
-        h_m = dati.get('h_trave_legno_cm', 80) / 100.0
-        peso_specifico_lamellare = 500.0  
-        peso_unitario_trave_kg = max_lunghezza_trave * b_m * h_m * peso_specifico_lamellare
+    if max_lunghezza_trave <= 13.60:
+        mezzo_travi = "Autoarticolato / Bilico standard 13,60 m (Art. 61 CDS)"
+    elif max_lunghezza_trave <= 16.50:
+        mezzo_travi = "Autoarticolato / Bilico standard con sbalzo Art. 61 CDS (L max 16,50 m)"
+    elif max_lunghezza_trave <= 18.75:
+        mezzo_travi = "Autotreno standard Art. 61 CDS (L max 18,75 m)"
+    elif max_lunghezza_trave <= 25.00:
+        mezzo_travi = "Trasporto Eccezionale - Bilico allungabile (16,50 < L ≤ 25,00 m)"
+    elif max_lunghezza_trave <= 33.50:
+        mezzo_travi = "Trasporto Eccezionale - Rimorchio speciale (25,00 < L ≤ 33,50 m)"
     else:
-        peso_unitario_trave_kg = max_lunghezza_trave * 45.0  
+        mezzo_travi = "Trasporto Eccezionale - Convoglio con scorta tecnica (L > 33,50 m)"
 
-    portata_utile_kg = 24000.0
-    max_pezzi_per_peso = max(1, int(portata_utile_kg / max(1.0, peso_unitario_trave_kg)))
-    max_pezzi_per_viaggio_travi = max_pezzi_per_peso
-    viaggi_travi = math.ceil(num_travi_falda / max_pezzi_per_viaggio_travi)
+    # 1. Travi principali
+    b_tr_def = dati.get('b_trave_legno_cm', 20) / 100.0
+    h_tr_def = dati.get('h_trave_legno_cm', 80) / 100.0
+    b_tr, h_tr, peso_m_tr = _stima_sezione_e_peso_lineare(
+        dati, ("sez_trave", "sezione_trave", "profilo_trave", "sez_puntone"),
+        default_b_m=b_tr_def, default_h_m=h_tr_def, is_acciaio_default=is_acc_str
+    )
+    peso_unitario_trave_kg = max_lunghezza_trave * peso_m_tr
+    num_conci_travi_tot = num_travi_falda * moltiplicatore_conci_trave
 
+    # 2. Pilastri
     max_h_pilastro = max(h_gronda, h_colmo)
-    if max_h_pilastro <= 16.50: mezzo_pilastri = "Bilico standard Art. 61 CDS"
-    else: mezzo_pilastri = "Trasporto Eccezionale - Allungabile per pilastri"
-        
-    peso_unitario_pilastro_kg = max_h_pilastro * 50.0
-    max_pezzi_pilastro_peso = max(1, int(portata_utile_kg / max(1.0, peso_unitario_pilastro_kg)))
-    max_pezzi_per_viaggio_pilastri = max_pezzi_per_viaggio_pilastri = max_pezzi_pilastro_peso
-    viaggi_pilastri = math.ceil(num_pilastri / max_pezzi_per_viaggio_pilastri)
+    if max_h_pilastro <= 13.60:
+        mezzo_pilastri = "Bilico standard 13,60 m (carico combinabile)"
+    elif max_h_pilastro <= 16.50:
+        mezzo_pilastri = "Bilico standard con sbalzo Art. 61 CDS (L max 16,50 m)"
+    else:
+        mezzo_pilastri = "Trasporto Eccezionale - Semirimorchio allungabile per pilastri"
 
-    ml_tot_profili = distinta['ml_arcarecci'] + dati.get('ml_baraccatura_tot', 0) + dati.get('ml_tot_timpani_entrambe', 0) + dati.get('ml_tot_montanti_long_entrambe', 0)
-    peso_profili_kg = ml_tot_profili * 9.5 
-    viaggi_profili = max(1, math.ceil(peso_profili_kg / portata_utile_kg))
+    b_pil, h_pil, peso_m_pil = _stima_sezione_e_peso_lineare(
+        dati, ("sez_pilastro", "sezione_pilastro", "profilo_pilastro"),
+        default_b_m=0.20, default_h_m=0.24, is_acciaio_default=is_acc_str
+    )
+    peso_unitario_pilastro_kg = max_h_pilastro * peso_m_pil
 
-    mq_tot_rivestimenti = distinta['mq_copertura'] + distinta['mq_pareti_lunghe'] + distinta['mq_timpani']
-    viaggi_pannelli = max(1, math.ceil(mq_tot_rivestimenti / 550.0))
-    viaggi_accessori = 1
-    tot_viaggi = viaggi_travi + viaggi_pilastri + viaggi_profili + viaggi_pannelli + viaggi_accessori
+    # 3. Profili secondari (arcarecci, baraccatura, montanti) -> pacchi reggiati
+    ml_tot_profili = (
+        float(distinta.get('ml_arcarecci', 0.0))
+        + float(dati.get('ml_baraccatura_tot', 0.0))
+        + float(dati.get('ml_tot_timpani_entrambe', 0.0))
+        + float(dati.get('ml_tot_montanti_long_entrambe', 0.0))
+    )
+    _, _, peso_m_arc = _stima_sezione_e_peso_lineare(
+        dati, ("sez_arcareccio", "sezione_arcareccio", "profilo_arcareccio"),
+        default_b_m=0.10, default_h_m=0.18, is_acciaio_default=is_acc_str
+    )
+    peso_profili_kg = ml_tot_profili * peso_m_arc
+    lunghezza_pacco_profili = min(13.50, max(3.5, interasse * (2 if interasse <= 6.5 else 1)))
+    num_pacchi_profili = max(1, math.ceil(ml_tot_profili / max(1.0, lunghezza_pacco_profili * 14.0))) if ml_tot_profili > 0 else 0
+
+    # 4. Rivestimenti / Pannelli sandwich -> pacchi reggiati
+    mq_cop = float(distinta.get('mq_copertura', 0.0))
+    mq_par = float(distinta.get('mq_pareti_lunghe', 0.0)) + float(distinta.get('mq_timpani', 0.0))
+    mq_tot_rivestimenti = mq_cop + mq_par
+
+    spess_cop = float(dati.get('spessore_panni_pir', dati.get('spessore_panni_lana', 60)))
+    spess_par = float(dati.get('spessore_parete_pir', dati.get('spessore_parete_lana', 60)))
+    peso_mq_pann = 10.5 + 0.045 * ((spess_cop + spess_par) / 2.0)
+
+    lunghezza_pacco_pannelli = min(13.50, max(4.5, max(sviluppo_falda, h_gronda)))
+    mq_per_pacco = max(65.0, min(180.0, lunghezza_pacco_pannelli * 1.0 * 14.0))
+    num_pacchi_pannelli = math.ceil(mq_tot_rivestimenti / mq_per_pacco) if mq_tot_rivestimenti > 0 else 0
+
+    # 5. Accessori, piastre, lattoneria, viteria -> bancali (1.20 x 0.80 x 1.00 m)
+    peso_accessori_kg = max(450.0, (num_telai * 95.0) + (mq_tot_rivestimenti * 0.55))
+    num_bancali_acc = max(1, math.ceil(peso_accessori_kg / 950.0))
+
+    # --- MOTORE DI CONSOLIDAMENTO CARICHI (BIN-PACKING MULTI-CRITERIO) ---
+    PORTATA_MAX_KG = 24000.0
+    W_CASSONE = 2.45
+    H_CASSONE = 2.65
+    VOL_UTILE_STD = 13.60 * W_CASSONE * H_CASSONE * 0.84  # ~74.2 m3 utili reali
+
+    unita_carico = []
+
+    vol_trave = max_lunghezza_trave * (b_tr + 0.04) * (h_tr + 0.05)
+    for _ in range(num_conci_travi_tot):
+        unita_carico.append({
+            "tipo": "Travi Principali",
+            "lunghezza": max_lunghezza_trave,
+            "peso": peso_unitario_trave_kg,
+            "volume": vol_trave,
+            "priorita": 1
+        })
+
+    vol_pilastro = max_h_pilastro * (b_pil + 0.04) * (h_pil + 0.05)
+    for _ in range(num_pilastri):
+        unita_carico.append({
+            "tipo": "Pilastri",
+            "lunghezza": max_h_pilastro,
+            "peso": peso_unitario_pilastro_kg,
+            "volume": vol_pilastro,
+            "priorita": 2
+        })
+
+    if num_pacchi_profili > 0:
+        peso_pacco_prof = peso_profili_kg / num_pacchi_profili
+        vol_pacco_prof = lunghezza_pacco_profili * 0.62 * 0.52
+        for _ in range(num_pacchi_profili):
+            unita_carico.append({
+                "tipo": "Profili Secondari (Arcarecci/Baraccatura)",
+                "lunghezza": lunghezza_pacco_profili,
+                "peso": peso_pacco_prof,
+                "volume": vol_pacco_prof,
+                "priorita": 3
+            })
+
+    if num_pacchi_pannelli > 0:
+        peso_tot_pann = mq_tot_rivestimenti * peso_mq_pann
+        peso_pacco_pann = peso_tot_pann / num_pacchi_pannelli
+        vol_pacco_pann = lunghezza_pacco_pannelli * 1.15 * 1.15
+        for _ in range(num_pacchi_pannelli):
+            unita_carico.append({
+                "tipo": "Pannelli / Rivestimenti",
+                "lunghezza": lunghezza_pacco_pannelli,
+                "peso": peso_pacco_pann,
+                "volume": vol_pacco_pann,
+                "priorita": 4
+            })
+
+    peso_bancale = peso_accessori_kg / num_bancali_acc
+    vol_bancale = 1.20 * 0.80 * 1.00
+    for _ in range(num_bancali_acc):
+        unita_carico.append({
+            "tipo": "Accessori / Piastre / Lattoneria",
+            "lunghezza": 1.20,
+            "peso": peso_bancale,
+            "volume": vol_bancale,
+            "priorita": 5
+        })
+
+    unita_carico.sort(key=lambda u: (-round(u["lunghezza"], 1), u["priorita"], -u["peso"]))
+
+    camion = []
+    for item in unita_carico:
+        piazzato = False
+        for c in camion:
+            cap_vol = VOL_UTILE_STD * max(1.0, c["max_lunghezza"] / 13.60)
+            cap_peso = 26000.0 if c["max_lunghezza"] > 16.50 else PORTATA_MAX_KG
+
+            # Evita di sovrapporre pacchi pannelli a carichi strutturali pesanti
+            if item["tipo"] == "Pannelli / Rivestimenti" and c["peso_struttura"] > 8000.0:
+                continue
+
+            if (c["peso"] + item["peso"] <= cap_peso) and (c["volume"] + item["volume"] <= cap_vol):
+                c["peso"] += item["peso"]
+                c["volume"] += item["volume"]
+                c["max_lunghezza"] = max(c["max_lunghezza"], item["lunghezza"])
+                if item["tipo"] in ("Travi Principali", "Pilastri"):
+                    c["peso_struttura"] += item["peso"]
+                c["dettaglio"][item["tipo"]] = c["dettaglio"].get(item["tipo"], 0) + 1
+                piazzato = True
+                break
+
+        if not piazzato:
+            camion.append({
+                "max_lunghezza": item["lunghezza"],
+                "peso": item["peso"],
+                "volume": item["volume"],
+                "peso_struttura": item["peso"] if item["tipo"] in ("Travi Principali", "Pilastri") else 0.0,
+                "dettaglio": {item["tipo"]: 1}
+            })
+
+    # Post-ottimizzazione: assorbe piccoli residui (es. 1-2 bancali accessori) negli spazi di coda degli altri automezzi
+    if len(camion) > 1:
+        ultimo = camion[-1]
+        if ultimo["peso"] <= 2200.0 and ultimo["volume"] <= 6.5:
+            for c_prev in camion[:-1]:
+                cap_p_prev = 26000.0 if c_prev["max_lunghezza"] > 16.50 else PORTATA_MAX_KG
+                cap_v_prev = VOL_UTILE_STD * max(1.0, c_prev["max_lunghezza"] / 13.60) * 1.04
+                if (c_prev["peso"] + ultimo["peso"] <= cap_p_prev) and (c_prev["volume"] + ultimo["volume"] <= cap_v_prev):
+                    c_prev["peso"] += ultimo["peso"]
+                    c_prev["volume"] += ultimo["volume"]
+                    for k_det, q_det in ultimo["dettaglio"].items():
+                        c_prev["dettaglio"][k_det] = c_prev["dettaglio"].get(k_det, 0) + q_det
+                    camion.pop()
+                    break
+
+    tot_viaggi = max(1, len(camion))
+
+    # Metriche compatibili con la UI esistente + piano di carico dettagliato
+    max_pezzi_per_viaggio_travi = max(1, min(
+        int(PORTATA_MAX_KG / max(1.0, peso_unitario_trave_kg)),
+        int(VOL_UTILE_STD / max(0.05, vol_trave))
+    ))
+    viaggi_travi_isolati = max(1, math.ceil(num_conci_travi_tot / max_pezzi_per_viaggio_travi))
+    viaggi_pilastri_isolati = max(1, math.ceil(num_pilastri / max(1, min(
+        int(PORTATA_MAX_KG / max(1.0, peso_unitario_pilastro_kg)),
+        int(VOL_UTILE_STD / max(0.05, vol_pilastro))
+    ))))
+    viaggi_profili_isolati = max(1, math.ceil(peso_profili_kg / PORTATA_MAX_KG)) if ml_tot_profili > 0 else 0
+    viaggi_pannelli_isolati = max(1, math.ceil(mq_tot_rivestimenti / 550.0)) if mq_tot_rivestimenti > 0 else 0
+    viaggi_senza_ottimizzazione = viaggi_travi_isolati + viaggi_pilastri_isolati + viaggi_profili_isolati + viaggi_pannelli_isolati + 1
+
+    piano_carico_dettagliato = []
+    for idx_c, c in enumerate(camion, start=1):
+        l_c = c["max_lunghezza"]
+        if l_c <= 13.60:
+            tipo_m = "Bilico Standard 13,60 m"
+        elif l_c <= 16.50:
+            tipo_m = "Bilico Standard (sbalzo Art. 61 CDS)"
+        elif l_c <= 18.75:
+            tipo_m = "Autotreno 18,75 m"
+        else:
+            tipo_m = f"Trasporto Eccezionale (L={l_c:.2f} m)"
+
+        cap_vol_c = VOL_UTILE_STD * max(1.0, l_c / 13.60)
+        cap_peso_c = 26000.0 if l_c > 16.50 else PORTATA_MAX_KG
+        sat_peso = min(100.0, (c["peso"] / cap_peso_c) * 100.0)
+        sat_vol = min(100.0, (c["volume"] / cap_vol_c) * 100.0)
+        voci = ", ".join(f"{q}x {k}" for k, q in c["dettaglio"].items())
+        piano_carico_dettagliato.append({
+            "Viaggio": f"Viaggio {idx_c}",
+            "Automezzo": tipo_m,
+            "L max (m)": round(l_c, 2),
+            "Peso (kg)": int(round(c["peso"])),
+            "Sat. Peso (%)": round(sat_peso, 1),
+            "Sat. Volume (%)": round(sat_vol, 1),
+            "Distinta Carico Consolidato": voci
+        })
 
     return {
-        "max_lunghezza_trave": round(max_lunghezza_trave, 2), "mezzo_travi": mezzo_travi, "viaggi_travi": viaggi_travi,
-        "qta_effettiva_travi": max_pezzi_per_viaggio_travi, "mezzo_pilastri": mezzo_pilastri, "viaggi_pilastri": viaggi_pilastri,
-        "ml_tot_profili": round(ml_tot_profili, 1), "viaggi_profili": viaggi_profili, "mq_tot_rivestimenti": round(mq_tot_rivestimenti, 1),
-        "viaggi_pannelli": viaggi_pannelli, "viaggi_accessori": viaggi_accessori, "tot_viaggi": tot_viaggi
+        "max_lunghezza_trave": round(max_lunghezza_trave, 2),
+        "mezzo_travi": mezzo_travi,
+        "viaggi_travi": viaggi_travi_isolati,
+        "qta_effettiva_travi": max_pezzi_per_viaggio_travi,
+        "mezzo_pilastri": mezzo_pilastri,
+        "viaggi_pilastri": viaggi_pilastri_isolati,
+        "ml_tot_profili": round(ml_tot_profili, 1),
+        "viaggi_profili": viaggi_profili_isolati,
+        "mq_tot_rivestimenti": round(mq_tot_rivestimenti, 1),
+        "viaggi_pannelli": viaggi_pannelli_isolati,
+        "viaggi_accessori": 0 if tot_viaggi < viaggi_senza_ottimizzazione else 1,
+        "tot_viaggi": tot_viaggi,
+        "viaggi_non_ottimizzati": viaggi_senza_ottimizzazione,
+        "viaggi_risparmiati": max(0, viaggi_senza_ottimizzazione - tot_viaggi),
+        "piano_carico": piano_carico_dettagliato
     }
 def crea_documento_con_carta_intestata():
     """
