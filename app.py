@@ -884,13 +884,60 @@ def crea_documento_con_carta_intestata():
 
     return Document()
 
+def _suddividi_triangoli_3d(verts, colors, max_len=0.55):
+    """Suddivide in modo vettoriale i triangoli con lati > max_len per garantire un z-sorting accurato in Matplotlib."""
+    v = np.asarray(verts, dtype=float)
+    c = np.asarray(colors, dtype=float)
+    for _ in range(6):
+        e01 = np.linalg.norm(v[:, 1] - v[:, 0], axis=1)
+        e12 = np.linalg.norm(v[:, 2] - v[:, 1], axis=1)
+        e20 = np.linalg.norm(v[:, 0] - v[:, 2], axis=1)
+        max_e = np.maximum(e01, np.maximum(e12, e20))
+        mask = max_e > max_len
+        if not np.any(mask):
+            break
+        v_ok, c_ok = v[~mask], c[~mask]
+        v_sp, c_sp = v[mask], c[mask]
+        l01_s, l12_s, l20_s = e01[mask], e12[mask], e20[mask]
+
+        new_v = np.empty((len(v_sp) * 2, 3, 3), dtype=float)
+        new_c = np.repeat(c_sp, 2, axis=0)
+
+        c01 = (l01_s >= l12_s) & (l01_s >= l20_s)
+        c12 = (~c01) & (l12_s >= l20_s)
+        c20 = (~c01) & (~c12)
+
+        if np.any(c01):
+            t = v_sp[c01]
+            pm = 0.5 * (t[:, 0] + t[:, 1])
+            idx = np.where(c01)[0]
+            new_v[2 * idx] = np.stack([t[:, 0], pm, t[:, 2]], axis=1)
+            new_v[2 * idx + 1] = np.stack([pm, t[:, 1], t[:, 2]], axis=1)
+        if np.any(c12):
+            t = v_sp[c12]
+            pm = 0.5 * (t[:, 1] + t[:, 2])
+            idx = np.where(c12)[0]
+            new_v[2 * idx] = np.stack([t[:, 0], t[:, 1], pm], axis=1)
+            new_v[2 * idx + 1] = np.stack([t[:, 0], pm, t[:, 2]], axis=1)
+        if np.any(c20):
+            t = v_sp[c20]
+            pm = 0.5 * (t[:, 2] + t[:, 0])
+            idx = np.where(c20)[0]
+            new_v[2 * idx] = np.stack([t[:, 0], t[:, 1], pm], axis=1)
+            new_v[2 * idx + 1] = np.stack([pm, t[:, 1], t[:, 2]], axis=1)
+
+        v = np.concatenate([v_ok, new_v], axis=0) if len(v_ok) else new_v
+        c = np.concatenate([c_ok, new_c], axis=0) if len(c_ok) else new_c
+    return v, c
+
+
 def _render_modello_3d_matplotlib_png(fig):
-    """Renderizza in PNG ad alta risoluzione (240 DPI) le mesh solide 3D e gli spigoli di una figura Plotly."""
+    """Renderizza in PNG (240 DPI) le mesh solide 3D con ordinamento di profondità unificato (z-buffer corretto)."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     import matplotlib.colors as mcolors
-    from mpl_toolkits.mplot3d.art3d import Poly3DCollection, Line3DCollection
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
     from matplotlib.patches import Patch
 
     fig_m = plt.figure(figsize=(10.5, 6.8), dpi=240)
@@ -899,64 +946,67 @@ def _render_modello_3d_matplotlib_png(fig):
     ax.set_facecolor("white")
 
     all_x, all_y, all_z = [], [], []
+    all_verts_list = []
+    all_colors_list = []
     legend_handles = []
+
     light_dir = np.array([0.45, -0.55, 0.70], dtype=float)
     light_dir /= np.linalg.norm(light_dir)
 
     for trace in fig.data:
-        t_type = getattr(trace, "type", "")
-        if t_type == "mesh3d":
-            vx = np.asarray(trace.x, dtype=float)
-            vy = np.asarray(trace.y, dtype=float)
-            vz = np.asarray(trace.z, dtype=float)
-            ti = np.asarray(trace.i, dtype=int)
-            tj = np.asarray(trace.j, dtype=int)
-            tk = np.asarray(trace.k, dtype=int)
-            if len(vx) == 0 or len(ti) == 0:
-                continue
+        if getattr(trace, "type", "") != "mesh3d":
+            continue
+        vx = np.asarray(trace.x, dtype=float)
+        vy = np.asarray(trace.y, dtype=float)
+        vz = np.asarray(trace.z, dtype=float)
+        ti = np.asarray(trace.i, dtype=int)
+        tj = np.asarray(trace.j, dtype=int)
+        tk = np.asarray(trace.k, dtype=int)
+        if len(vx) == 0 or len(ti) == 0:
+            continue
 
-            all_x.extend([float(vx.min()), float(vx.max())])
-            all_y.extend([float(vy.min()), float(vy.max())])
-            all_z.extend([float(vz.min()), float(vz.max())])
+        all_x.extend([float(vx.min()), float(vx.max())])
+        all_y.extend([float(vy.min()), float(vy.max())])
+        all_z.extend([float(vz.min()), float(vz.max())])
 
-            p0 = np.column_stack([vx[ti], vy[ti], vz[ti]])
-            p1 = np.column_stack([vx[tj], vy[tj], vz[tj]])
-            p2 = np.column_stack([vx[tk], vy[tk], vz[tk]])
-            verts = np.stack([p0, p1, p2], axis=1)
+        p0 = np.column_stack([vx[ti], vy[ti], vz[ti]])
+        p1 = np.column_stack([vx[tj], vy[tj], vz[tj]])
+        p2 = np.column_stack([vx[tk], vy[tk], vz[tk]])
+        verts = np.stack([p0, p1, p2], axis=1)
 
-            normals = np.cross(p1 - p0, p2 - p0)
-            norms_len = np.linalg.norm(normals, axis=1, keepdims=True)
-            norms_len[norms_len < 1e-12] = 1.0
-            normals /= norms_len
-            intensity = 0.62 + 0.38 * np.abs(normals @ light_dir)
+        normals = np.cross(p1 - p0, p2 - p0)
+        norms_len = np.linalg.norm(normals, axis=1, keepdims=True)
+        norms_len[norms_len < 1e-12] = 1.0
+        normals /= norms_len
 
-            base_rgb = np.array(mcolors.to_rgb(trace.color or "#4A77A8"))
-            face_colors = np.clip(intensity[:, None] * base_rgb[None, :], 0.0, 1.0)
+        # Contrasto direzionale marcato tra facce superiori, frontali e laterali
+        intensity = 0.50 + 0.50 * (0.5 * (normals @ light_dir + 1.0))
+        base_rgb = np.array(mcolors.to_rgb(trace.color or "#4A77A8"))
+        face_colors = np.clip(intensity[:, None] * base_rgb[None, :], 0.0, 1.0)
 
-            poly = Poly3DCollection(verts, facecolors=face_colors, edgecolor="none", alpha=0.98)
-            ax.add_collection3d(poly)
+        v_sub, c_sub = _suddividi_triangoli_3d(verts, face_colors, max_len=0.55)
+        all_verts_list.append(v_sub)
+        all_colors_list.append(c_sub)
 
-            nome_tr = getattr(trace, "name", "")
-            if nome_tr and getattr(trace, "showlegend", True):
-                legend_handles.append(
-                    Patch(facecolor=base_rgb, edgecolor="#334155", linewidth=0.5, label=nome_tr)
-                )
+        nome_tr = getattr(trace, "name", "")
+        if nome_tr and getattr(trace, "showlegend", True):
+            legend_handles.append(
+                Patch(facecolor=base_rgb, edgecolor="#334155", linewidth=0.5, label=nome_tr)
+            )
 
-        elif t_type == "scatter3d" and getattr(trace, "mode", "") == "lines":
-            segs = []
-            curr = []
-            for x_v, y_v, z_v in zip(trace.x, trace.y, trace.z):
-                if x_v is None or y_v is None or z_v is None:
-                    if len(curr) >= 2:
-                        segs.append(np.array(curr, dtype=float))
-                    curr = []
-                else:
-                    curr.append([float(x_v), float(y_v), float(z_v)])
-            if len(curr) >= 2:
-                segs.append(np.array(curr, dtype=float))
-            if segs:
-                lc = Line3DCollection(segs, colors="#1E293B", linewidths=0.42, alpha=0.72)
-                ax.add_collection3d(lc)
+    if all_verts_list:
+        unified_verts = np.concatenate(all_verts_list, axis=0)
+        unified_colors = np.concatenate(all_colors_list, axis=0)
+        poly = Poly3DCollection(
+            unified_verts,
+            facecolors=unified_colors,
+            edgecolors=unified_colors,
+            linewidths=0.18,
+            antialiased=True,
+            alpha=1.0,
+            zsort="average"
+        )
+        ax.add_collection3d(poly)
 
     if all_x and all_y and all_z:
         xmin, xmax = min(all_x), max(all_x)
@@ -996,7 +1046,6 @@ def _render_modello_3d_matplotlib_png(fig):
     fig_m.savefig(buf, format="png", dpi=240, bbox_inches="tight", facecolor="white")
     plt.close(fig_m)
     return buf.getvalue()
-
 
 def inserisci_modello_3d_in_word(doc, fig, didascalia="Modello 3D Strutturale — Sezioni Reali"):
     """
