@@ -3019,7 +3019,7 @@ def estrai_parametri_ntc_da_coordinate_e_comune(lat, lon, comune, quota_manuale=
         quota_eff = float(quota_manuale)
 
     qsk_calcolato, zona_neve = calcola_qsk_ntc_da_comune_e_quota(comune, quota_eff, luogo_str, qsk_orig)
-    luogo_base = luogo_str.split(" | Quota:")[0]
+    luogo_base = re.sub(r"\s*(?:-\s*Alt\.\s*stimata:|\|\s*Quota:).*$", "", str(luogo_str)).strip()
     luogo_aggiornato = f"{luogo_base} | Quota: {quota_eff:.0f} m s.l.m. ({zona_neve})"
     return luogo_aggiornato, qsk_calcolato, zona_vento, press_vento_str, zona_sismica, quota_eff
 def calcola_posizione_controventi(dati):
