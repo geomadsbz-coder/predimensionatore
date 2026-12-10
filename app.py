@@ -863,12 +863,32 @@ def calcola_logistica_trasporti(dati, distinta):
         "ml_tot_profili": round(ml_tot_profili, 1), "viaggi_profili": viaggi_profili, "mq_tot_rivestimenti": round(mq_tot_rivestimenti, 1),
         "viaggi_pannelli": viaggi_pannelli, "viaggi_accessori": viaggi_accessori, "tot_viaggi": tot_viaggi
     }
+def crea_documento_con_carta_intestata():
+    """
+    Inizializza un documento python-docx partendo dal template 'Carta intestata.docx'
+    (con intestazione grafica Wolf System / INDUSTRIA, piè di pagina legale e margini dedicati),
+    rimuovendo il paragrafo vuoto iniziale del template.
+    """
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    percorso_template = os.path.join(base_dir, "Carta intestata.docx")
+    if not os.path.exists(percorso_template):
+        percorso_template = "Carta intestata.docx"
 
+    if os.path.exists(percorso_template):
+        doc = Document(percorso_template)
+        # Rimuove il paragrafo vuoto iniziale presente nel body del template
+        if len(doc.paragraphs) == 1 and not doc.paragraphs[0].text.strip():
+            p_vuoto = doc.paragraphs[0]._element
+            p_vuoto.getparent().remove(p_vuoto)
+        return doc
+
+    return Document()
+    
 def genera_word_report(dati, distinta, logistica):
     try:
         doc = Document('Carta Intestata.docx')
     except Exception:
-        doc = Document()
+        doc = crea_documento_con_carta_intestata()
     doc.add_heading('Relazione Tecnica di Predimensionamento, Calcolo e Logistica (NTC 2018)', 0)
     
     doc.add_heading('1. Parametri Geometrici, Climatici, Sismici e di Configurazione', level=1)
@@ -1684,7 +1704,7 @@ def genera_word_xlam(dati):
     try:
         doc = Document('Carta Intestata.docx')
     except Exception:
-        doc = Document()
+        doc = crea_documento_con_carta_intestata()
     doc.add_heading('Relazione Tecnica di Calcolo - Solaio in XLAM (NTC 2018)', 0)
     
     doc.add_heading('1. Parametri e Carichi di Progetto', level=1)
@@ -1732,7 +1752,7 @@ def genera_word_carport(dati):
     try:
         doc = Document('Carta Intestata.docx')
     except Exception:
-        doc = Document()
+        doc = crea_documento_con_carta_intestata()
     doc.add_heading('Relazione Tecnica di Calcolo - Struttura Carport (NTC 2018)', 0)
 
     doc.add_heading('1. Dati Generali e Geometrici', level=1)
@@ -2529,7 +2549,7 @@ def calcola_trave_continua_sbalzi(luci_campate, sbalzo_sx, sbalzo_dx, carichi_di
     }
 
 def genera_word_platform_frame(dpf):
-    doc = Document()
+    doc = crea_documento_con_carta_intestata()
     doc.add_heading("Relazione di Predimensionamento Solaio Platform Frame (NTC 2018)", level=1)
     doc.add_paragraph(f"Località / Cantiere: {dpf.get('luogo', 'N.D.')}")
     doc.add_paragraph(f"Azione Sismica: {dpf.get('zona_sismica', 'N.D.')} | Vento: {dpf.get('zona_vento', 'N.D.')} ({dpf.get('pressione_vento', 'N.D.')})")
