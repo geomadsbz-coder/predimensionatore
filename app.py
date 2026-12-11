@@ -17,63 +17,98 @@ import pandas as pd
 # --- FUNZIONE GLOBALE DI RESET DATI TRAMITE CALLBACK ---
 def azzera_dati(modulo="tutto"):
     """
-    Azzera completamente tutti gli input numerici (0.0 / 0), i campi testo (""),
-    i flag booleani (False), i file caricati e i risultati calcolati.
+    Azzera completamente gli input numerici (nel rispetto dei min_value dei widget),
+    i campi testo (""), i flag booleani (False), i file caricati e i risultati calcolati.
     """
-    # 1. Chiavi dei risultati calcolati e stati interni da eliminare
-    chiavi_risultati = (
-        "dati_ultimi", "carport_ultimi", "xlam_ultimi", "pf_ultimi", "travi_ultime",
-        "risultati_capannone", "risultati_xlam", "risultati_pf", "risultati_travi", "risultati_carport",
-        "distinta_ultimi", "logistica_ultimi", "controventi_ultimi", "testo_estratto_file"
-    )
+    modulo_norm = "principale" if modulo in ("principale", "principal") else modulo
 
-    # 2. Valori zero per tutti i campi principali delle 5 sezioni
+    # 1. Chiavi dei risultati calcolati e storici per singolo modulo
+    risultati_per_modulo = {
+        "principale": (
+            "dati_ultimi", "risultati_capannone", "distinta_ultimi",
+            "logistica_ultimi", "controventi_ultimi", "testo_estratto_file"
+        ),
+        "xlam": ("xlam_ultimi", "xlam_storico", "risultati_xlam"),
+        "pf": ("pf_ultimi", "pf_storico", "risultati_pf"),
+        "travi": ("travi_ultime", "travi_storico", "risultati_travi"),
+        "carport": ("carport_ultimi", "risultati_carport"),
+    }
+
+    # 2. Valori di reset sicuri (>= min_value di ciascun widget Streamlit)
     zero_principal = {
-        "maps_url_ui": "", "comune_cantiere_ui": "", "quota_cantiere_ui": 0.0,
-        "note_progetto_ui": "", "testo_commerciale": "",
-        "tempo_edificio_ui": 0.0, "interasse_portali_ui": 0.0,
-        "luce_totale_ui": 0.0, "altezza_gronda_ui": 0.0, "hill_gradi_ui": 0.0,
-        "num_appoggi": 0, "num_campate_ui": 0, "num_campate": 0,
-        "sbalzo_sx_ui": 0.0, "sbalzo_dx_ui": 0.0,
-        "sbalzo_arcarecci_sx": 0.0, "sbalzo_arcarecci_dx": 0.0,
-        "spessore_panni_pir": 0, "spessore_panni_lana": 0,
-        "spessore_parete_pir": 0, "spessore_parete_lana": 0,
-        "impianto_fv": False, "carico_agiuntivo": 0.0, "carico_aggiuntivo": 0.0,
-        "qsk_man_ui": 0.0, "vento_man_ui": 0.0,
-        "accumulo_neve_attivo": False, "h_ostacolo_neve": 0.0,
+        "maps_url_ui": "",
+        "comune_cantiere_ui": "",
+        "quota_cantiere_ui": 0.0,
+        "testo_commerciale": "",
+        "num_campate_cap": 1,
+        "sbalzo_arc_sx": 0.0,
+        "sbalzo_arc_dx": 0.0,
+        "luce_totale_ui": 0.0,
+        "altezza_gronda_ui": 0.0,
+        "inclinazione_gradi_ui": 1.0,
+        "impianto_fv": False,
+        "carico_aggiuntivo": 0.0,
+        "qsk_man_ui": 0.0,
+        "vento_man_ui": 0.0,
+        "accumulo_neve_attivo": False,
+        "h_ostacolo_neve": 0.0,
     }
 
     zero_carport = {
-        "maps_url_cp": "", "comune_cp": "", "quota_cp_ui": 0.0,
-        "larghezza_carport": 0.0, "passo_telai_carport": 0.0, "num_campate_carport": 0,
-        "g1_carport": 0.0, "g2_carport": 0.0, "neve_cp_man": 0.0, "vento_cp_man": 0.0,
+        "maps_url_cp": "",
+        "comune_cp": "",
+        "quota_cp_ui": 0.0,
+        "larghezza_carport": 0.0,
+        "passo_telai_carport": 5.0,
+        "num_campate_carport": 1,
+        "g1_carport": 0.10,
+        "g2_carport": 0.0,
+        "neve_cp_man": 0.0,
+        "vento_cp_man": 0.0,
     }
 
     zero_solai_travi = {
-        "luce_xlam": 0.0, "interasse_xlam": 0.0, "g1_xlam": 0.0, "g2_xlam": 0.0, "qk_xlam": 0.0,
-        "luce_pf": 0.0, "interasse_pf": 0.0, "g1_pf": 0.0, "g2_pf": 0.0, "qk_pf": 0.0,
-        "luce_trave": 0.0, "interasse_trave": 0.0, "g1_trave": 0.0, "g2_trave": 0.0, "qk_trave": 0.0,
+        "luce_xlam_ui": 1.0,
+        "luce_pf_ui": 1.0,
+        "interasse_travetti_ui": 20.0,
+        "num_campate_tr": 1,
     }
 
     prefissi_moduli = {
-        "principal": ("maps_url_ui", "comune_cantiere_ui", "quota_cantiere_ui", "luce_", "altezza_", "hill_", "interasse_", "num_campate", "sbalzo_", "campata_", "spessore_", "carico_", "qsk_", "vento_", "h_ostacolo", "tempo_edificio", "testo_", "note_"),
-        "xlam": ("xlam_", "_xlam"),
-        "pf": ("pf_", "_pf"),
-        "travi": ("trave_", "travi_", "_trave", "_travi"),
-        "carport": ("cp_", "carport_", "_cp", "_cp_ui"),
+        "principale": (
+            "maps_url_ui", "comune_cantiere_ui", "quota_cantiere_ui",
+            "num_campate_cap", "sbalzo_arc_", "luce_campata_cap_",
+            "luce_totale_ui", "altezza_gronda_ui", "inclinazione_gradi_ui",
+            "tipo_copertura_ui", "cat_strutt", "tipo_travatura",
+            "num_appoggi", "pos_arcarecci", "tipo_isolante",
+            "spessore_panni_", "impianto_fv", "carico_aggiuntivo",
+            "qsk_man_ui", "vento_man_ui", "accumulo_neve_attivo",
+            "tipo_ostacolo_neve", "h_ostacolo_neve",
+            "tipo_isolante_parete", "spessore_parete_",
+            "classe_fuoco_ui", "classe_servizio_ui",
+            "testo_commerciale", "note_progetto_ui"
+        ),
+        "xlam": ("xlam_", "_xlam", "_xlam_ui"),
+        "pf": ("pf_", "_pf", "_pf_ui", "interasse_travetti_ui", "classe_legno_pf_ui", "carichi_g2_pf", "q_k_pf", "qs_k_pf", "chk_acc_pf", "tipo_ost_pf", "h_ost_pf"),
+        "travi": ("trave_", "travi_", "_trave", "_travi", "_tr", "_tr_ui", "num_campate_tr", "campata_tr_"),
+        "carport": ("cp_", "carport_", "_cp", "_cp_ui", "tipo_terreno_ui"),
     }
 
-    # Elimina risultati salvati
-    for k_res in chiavi_risultati:
-        if modulo == "tutto" or any(p.strip("_") in k_res for p in prefissi_moduli.get(modulo, ())):
+    # Elimina risultati salvati del modulo (o di tutti i moduli)
+    if modulo_norm == "tutto":
+        for chiavi_mod in risultati_per_modulo.values():
+            for k_res in chiavi_mod:
+                st.session_state.pop(k_res, None)
+    else:
+        for k_res in risultati_per_modulo.get(modulo_norm, ()):
             st.session_state.pop(k_res, None)
 
-    # Pulizia dinamica di tutte le chiavi già presenti in session_state
+    # Rimozione pulita dei widget del modulo in session_state (ripristina i default senza violare min_value)
     for k in list(st.session_state.keys()):
         if k in ("app_inizializzata", "reset_counter"):
             continue
-        if modulo != "tutto":
-            match_mod = any(k.startswith(p) or k.endswith(p) for p in prefissi_moduli.get(modulo, ()))
+        if modulo_norm != "tutto":
+            match_mod = any(k.startswith(p) or k.endswith(p) for p in prefissi_moduli.get(modulo_norm, ()))
             if not match_mod:
                 continue
 
@@ -81,32 +116,22 @@ def azzera_dati(modulo="tutto"):
         if any(w in k.lower() for w in ("download_", "btn_", "reset_", "calc_", "button", "uploader", "file_")):
             continue
 
-        val = st.session_state[k]
-        try:
-            if isinstance(val, bool):
-                # Rimuove la chiave: checkbox e toggle tornano a False senza toccare i pulsanti
-                st.session_state.pop(k, None)
-            elif isinstance(val, int):
-                st.session_state[k] = 0
-            elif isinstance(val, float):
-                st.session_state[k] = 0.0
-            elif isinstance(val, str):
-                if any(w in k for w in ("tipo_", "cat_", "classe_", "pos_", "mod_", "terreno", "3d_")):
-                    st.session_state.pop(k, None)
-                else:
-                    st.session_state[k] = ""
-            else:
-                st.session_state.pop(k, None)
-        except Exception:
-            st.session_state.pop(k, None)
+        st.session_state.pop(k, None)
 
-    # Imposta esplicitamente a 0 / "" tutti i campi predefiniti (fondamentale anche all'avvio)
-    if modulo in ("tutto", "principal"):
+    # Applica i valori espliciti di azzeramento del modulo
+    if modulo_norm in ("tutto", "principale"):
         st.session_state.update(zero_principal)
-    if modulo in ("tutto", "carport"):
+    if modulo_norm in ("tutto", "carport"):
         st.session_state.update(zero_carport)
-    if modulo in ("tutto", "xlam", "pf", "travi"):
+    if modulo_norm == "tutto":
         st.session_state.update(zero_solai_travi)
+    elif modulo_norm == "xlam":
+        st.session_state["luce_xlam_ui"] = zero_solai_travi["luce_xlam_ui"]
+    elif modulo_norm == "pf":
+        st.session_state["luce_pf_ui"] = zero_solai_travi["luce_pf_ui"]
+        st.session_state["interasse_travetti_ui"] = zero_solai_travi["interasse_travetti_ui"]
+    elif modulo_norm == "travi":
+        st.session_state["num_campate_tr"] = zero_solai_travi["num_campate_tr"]
 
     # Incrementa il contatore per svuotare tutti i st.file_uploader
     st.session_state["reset_counter"] = int(st.session_state.get("reset_counter", 0)) + 1
@@ -116,51 +141,6 @@ def azzera_dati(modulo="tutto"):
 if "app_inizializzata" not in st.session_state:
     azzera_dati("tutto")
     st.session_state["app_inizializzata"] = True
-
-# --- GESTIONE SALVATAGGIO PROGETTI (FILE LOCALI) ---
-class NpEncoder(json.JSONEncoder):
-    def default(self, obj):
-        if isinstance(obj, np.integer): return int(obj)
-        if isinstance(obj, np.floating): return float(obj)
-        if isinstance(obj, np.ndarray): return obj.tolist()
-        return super(NpEncoder, self).default(obj)
-
-def genera_json_progetto():
-    stato_da_salvare = {}
-    chiavi_vietate = [
-        "xlam_g2_editor", "geo_file_cp", "carica_progetto_file", "file_cad_pdf",
-        "reset_main_btn", "reset_xlam_btn", "reset_travi_btn", "reset_cp_btn"
-    ]
-    
-    for key, value in st.session_state.items():
-        if any(vietata in key for vietata in chiavi_vietate):
-            continue
-            
-        if isinstance(value, pd.DataFrame):
-            stato_da_salvare[key] = {"__type__": "dataframe", "data": value.to_dict(orient="records")}
-        else:
-            try:
-                json.dumps(value, cls=NpEncoder) 
-                stato_da_salvare[key] = value
-            except TypeError:
-                pass 
-    return json.dumps(stato_da_salvare, cls=NpEncoder, indent=4)
-
-def applica_json_progetto(json_string):
-    dati_progetto = json.loads(json_string)
-    chiavi_vietate = [
-        "xlam_g2_editor", "geo_file_cp", "carica_progetto_file", "file_cad_pdf",
-        "reset_main_btn", "reset_xlam_btn", "reset_travi_btn", "reset_cp_btn"
-    ]
-    
-    for key, value in dati_progetto.items():
-        if any(vietata in key for vietata in chiavi_vietate):
-            continue
-            
-        if isinstance(value, dict) and value.get("__type__") == "dataframe":
-            st.session_state[key] = pd.DataFrame(value["data"])
-        else:
-            st.session_state[key] = value
 
 def estrai_dati_da_url_maps(url):
     url = url.strip()
@@ -2669,6 +2649,72 @@ pannelli_xlam_db = [
     {"nome": "CLT 320 C8s", "spessore": 320, "strati": [40, 40, 40, 40, 40, 40, 40, 40], "orientamento": [1, 0, 1, 0, 0, 1, 0, 1]}
 ]
 
+def genera_modello_3d_xlam(dati):
+    """
+    Genera lo schema tridimensionale stratigrafico del pannello solaio XLAM (CLT)
+    con campata principale, eventuali sbalzi Sx/Dx e appoggi strutturali.
+    """
+    fig = go.Figure()
+    luce = max(0.5, float(dati.get('luce', 4.0)))
+    sbalzo_sx = max(0.0, float(dati.get('sbalzo_sx', 0.0)))
+    sbalzo_dx = max(0.0, float(dati.get('sbalzo_dx', 0.0)))
+    strati_mm = dati.get('strati') or [40, 20, 40]
+    larghezza_striscia = max(1.2, min(2.4, round(luce * 0.35, 2)))
+
+    x_start = -sbalzo_sx
+    x_end = luce + sbalzo_dx
+    y_mid = larghezza_striscia / 2.0
+
+    # Appoggi strutturali in corrispondenza di x = 0 e x = luce
+    mesh_appoggi = _MeshBuilder3D("#64748B", "Appoggi Strutturali")
+    h_app = 0.35
+    b_app = 0.24
+    for x_sup in (0.0, luce):
+        mesh_appoggi.aggiungi_asta(
+            (x_sup, 0.0, -h_app),
+            (x_sup, larghezza_striscia, -h_app),
+            b=b_app,
+            h=h_app,
+            forma="rect",
+            allineamento="fondo"
+        )
+    mesh_appoggi.aggiungi_a_figura(fig)
+
+    # Stratigrafia del pannello CLT (strati longitudinali e trasversali alternati)
+    mesh_long = _MeshBuilder3D("#D4A36A", "Strati Longitudinali (0°)")
+    mesh_trasv = _MeshBuilder3D("#B57E45", "Strati Trasversali (90°)")
+
+    z_curr = 0.0
+    for idx_s, sp_mm in enumerate(strati_mm):
+        sp_m = max(0.01, float(sp_mm) / 1000.0)
+        target_mesh = mesh_long if (idx_s % 2 == 0) else mesh_trasv
+        target_mesh.aggiungi_asta(
+            (x_start, y_mid, z_curr),
+            (x_end, y_mid, z_curr),
+            b=larghezza_striscia,
+            h=sp_m,
+            forma="rect",
+            allineamento="fondo"
+        )
+        z_curr += sp_m
+
+    mesh_long.aggiungi_a_figura(fig)
+    mesh_trasv.aggiungi_a_figura(fig)
+
+    fig.update_layout(
+        title=f"Schema 3D Solaio {dati.get('pannello_nome', 'XLAM')} (L = {luce:.2f} m)",
+        scene=dict(
+            xaxis_title="X - Luz / Sbalzi [m]",
+            yaxis_title="Y - Larghezza fascia [m]",
+            zaxis_title="Z - Quota [m]",
+            aspectmode="data",
+            camera=dict(eye=dict(x=1.45, y=-1.65, z=1.15))
+        ),
+        margin=dict(l=10, r=10, t=45, b=10),
+        legend=dict(orientation="h", yanchor="bottom", y=0.01, xanchor="center", x=0.5)
+    )
+    return fig
+
 def genera_word_xlam(dati):
     try:
         doc = Document('Carta Intestata.docx')
@@ -2712,12 +2758,12 @@ def genera_word_xlam(dati):
         doc.add_paragraph(f"Strato carbonizzato rimosso (d_ef): {dati['d_ef']:.1f} mm")
         doc.add_paragraph(f"Tensioni sotto carico di fuoco σ_m,fi,d = {dati['sigma_m_fi']:.2f} MPa (Resistenza f_md,fi = {dati['f_md_fi']:.2f} MPa) -> VERIFICATO")
 
-    doc.add_heading("Schema Tridimensionale del Carport", level=2)
-    fig_3d_cp_word = genera_modello_3d_carport(dati)
+    doc.add_heading("Schema Tridimensionale del Solaio XLAM", level=2)
+    fig_3d_xlam_word = genera_modello_3d_xlam(dati)
     inserisci_modello_3d_in_word(
         doc,
-        fig_3d_cp_word,
-        didascalia=f"Modello 3D Strutturale Carport — {dati.get('modello', '')} ({dati.get('larghezza', '')} x {dati.get('lunghezza_totale', '')} m)"
+        fig_3d_xlam_word,
+        didascalia=f"Modello 3D Solaio CLT — {dati.get('pannello_nome', '')} (Luce {dati.get('luce', 0.0):.2f} m)"
     )
     
     file_stream = io.BytesIO()
@@ -4316,10 +4362,24 @@ with tab_principale:
                     dati_config_str = f"Luce: {luce_totale_ui}m, Lunghezza: {lunghezza_edificio_ui}m, Categoria: {categoria_struttura}"
                     genai.configure(api_key=api_key)
                     try:
-                        model = genai.GenerativeModel(model_name='gemini-3.6-flash', generation_config={"response_mime_type": "application/json", "temperature": 0.0})
-                        prompt = "Restituisci JSON valido con parametri strutturali NTC 2018 per: " + dati_config_str
+                        prompt = (
+                            "Restituisci esclusivamente un oggetto JSON valido con parametri strutturali preliminari "
+                            "coerenti con le NTC 2018 (es. carico_neve_kNm2, pressione_vento_kNm2, zona_sismica, "
+                            "note_tecniche) per la seguente configurazione edilizia: " + dati_config_str
+                        )
+                        gen_cfg = {"response_mime_type": "application/json", "temperature": 0.0}
                         with st.spinner('Elaborazione con IA...'):
-                            risposta_ia = model.generate_content(prompt)
+                            risposta_ia = None
+                            ultimo_err = None
+                            for nome_modello in ("gemini-2.5-flash", "gemini-2.0-flash"):
+                                try:
+                                    model = genai.GenerativeModel(model_name=nome_modello, generation_config=gen_cfg)
+                                    risposta_ia = model.generate_content(prompt)
+                                    break
+                                except Exception as err_mod:
+                                    ultimo_err = err_mod
+                            if risposta_ia is None:
+                                raise ultimo_err
                             testo_risposta = risposta_ia.text.strip()
                             if testo_risposta.startswith("```json"): testo_risposta = testo_risposta[7:]
                             if testo_risposta.startswith("```"): testo_risposta = testo_risposta[3:]
