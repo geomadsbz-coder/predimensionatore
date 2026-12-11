@@ -44,6 +44,10 @@ def azzera_dati(modulo="tutto"):
         "sbalzo_arc_sx": 0.0,
         "sbalzo_arc_dx": 0.0,
         "luce_totale_ui": 0.0,
+        "altezza_gronda_sx_ui": 0.0,
+        "altezza_gronda_dx_ui": 0.0,
+        "distanza_colmo_sx_ui": 0.0,
+        "altezza_colmo_ui": 0.0,
         "altezza_gronda_ui": 0.0,
         "inclinazione_gradi_ui": 1.0,
         "impianto_fv": False,
@@ -78,7 +82,8 @@ def azzera_dati(modulo="tutto"):
         "principale": (
             "maps_url_ui", "comune_cantiere_ui", "quota_cantiere_ui",
             "num_campate_cap", "sbalzo_arc_", "luce_campata_cap_",
-            "luce_totale_ui", "altezza_gronda_ui", "inclinazione_gradi_ui",
+            "luce_totale_ui", "altezza_gronda_sx_ui", "altezza_gronda_dx_ui",
+            "distanza_colmo_sx_ui", "altezza_colmo_ui", "altezza_gronda_ui", "inclinazione_gradi_ui",
             "tipo_copertura_ui", "cat_strutt", "tipo_travatura",
             "num_appoggi", "pos_arcarecci", "tipo_isolante",
             "spessore_panni_", "impianto_fv", "carico_aggiuntivo",
@@ -359,10 +364,23 @@ def esegui_calcolo_deterministico(dati_geo):
     elif "80" in spessore_cop or "100" in spessore_cop: max_passo_arc = 2.5
     else: max_passo_arc = 3.0
     
+    h_gronda_sx = float(dati_geo.get('altezza_gronda_sx', h_gronda))
+    h_gronda_dx = float(dati_geo.get('altezza_gronda_dx', h_gronda))
+    x_colmo = float(dati_geo.get('x_colmo', dati_geo.get('distanza_colmo_sx', luce_totale / 2.0)))
     if tipo_copertura == "Mono-falda":
-        sviluppo_falda = math.sqrt((luce_totale)**2 + (h_colmo - h_gronda)**2)
+        x_colmo = luce_totale
+        luce_sx = luce_totale
+        luce_dx = 0.0
+        sviluppo_falda_sx = math.hypot(luce_totale, h_colmo - h_gronda_sx)
+        sviluppo_falda_dx = 0.0
+        sviluppo_falda = sviluppo_falda_sx
     else:
-        sviluppo_falda = math.sqrt((luce_totale/2)**2 + (h_colmo - h_gronda)**2)
+        x_colmo = max(0.01, min(luce_totale - 0.01, x_colmo)) if luce_totale > 0.02 else luce_totale / 2.0
+        luce_sx = x_colmo
+        luce_dx = max(0.0, luce_totale - x_colmo)
+        sviluppo_falda_sx = math.hypot(luce_sx, h_colmo - h_gronda_sx)
+        sviluppo_falda_dx = math.hypot(luce_dx, h_colmo - h_gronda_dx)
+        sviluppo_falda = max(sviluppo_falda_sx, sviluppo_falda_dx)
         
     num_campi_falda = math.ceil(sviluppo_falda / max_passo_arc)
     passo_arcarecci = sviluppo_falda / num_campi_falda if num_campi_falda > 0 else max_passo_arc
@@ -385,12 +403,17 @@ def esegui_calcolo_deterministico(dati_geo):
     ml_baraccatura_timpani_singolo = 0
     z = passo_baraccatura
     while z < h_colmo:
-        if z <= h_gronda:
-            larghezza_timpano = luce_totale
+        if z <= h_gronda_sx:
+            x1_t = 0.0
         else:
-            h_triangolo_locale = z - h_gronda
-            h_triangolo_tot = h_colmo - h_gronda
-            larghezza_timpano = luce_totale * (1 - (h_triangolo_locale / h_triangolo_tot))
+            dz_sx_t = max(0.01, h_colmo - h_gronda_sx)
+            x1_t = x_colmo * min(1.0, (z - h_gronda_sx) / dz_sx_t)
+        if tipo_copertura == "Mono-falda" or z <= h_gronda_dx:
+            x2_t = luce_totale
+        else:
+            dz_dx_t = max(0.01, h_colmo - h_gronda_dx)
+            x2_t = luce_totale - luce_dx * min(1.0, (z - h_gronda_dx) / dz_dx_t)
+        larghezza_timpano = max(0.0, x2_t - x1_t)
         ml_baraccatura_timpani_singolo += larghezza_timpano
         z += passo_baraccatura
     ml_baraccatura_timpani_tot = ml_baraccatura_timpani_singolo * 2
@@ -628,12 +651,12 @@ def esegui_calcolo_deterministico(dati_geo):
             for m in range(1, num_montanti_per_campata_timpano + 1):
                 x_m = x_start + m * passo_montanti_timpano
                 if tipo_copertura == "Mono-falda":
-                    h_m = h_gronda + (h_colmo - h_gronda) * (x_m / luce_totale)
+                    h_m = h_gronda_sx + (h_colmo - h_gronda_sx) * (x_m / max(1e-6, luce_totale))
                 else:
-                    if x_m <= luce_totale / 2:
-                        h_m = h_gronda + (h_colmo - h_gronda) * (x_m / (luce_totale / 2))
+                    if x_m <= x_colmo:
+                        h_m = h_gronda_sx + (h_colmo - h_gronda_sx) * (x_m / max(1e-6, x_colmo))
                     else:
-                        h_m = h_colmo - (h_colmo - h_gronda) * ((x_m - luce_totale / 2) / (luce_totale / 2))
+                        h_m = h_colmo - (h_colmo - h_gronda_dx) * ((x_m - x_colmo) / max(1e-6, luce_dx))
                 ml_tot_montanti_timpano += h_m
                 ml_per_montante_timpano.append(round(h_m, 2))
     ml_tot_timpani_entrambe = ml_tot_montanti_timpano * 2
@@ -657,7 +680,7 @@ def esegui_calcolo_deterministico(dati_geo):
     num_travi_falda_per_telaio = 1 if tipo_copertura == "Mono-falda" else 2
     num_travi_principali = (num_telai - 2) * num_travi_falda_per_telaio
     num_travi_testata = 2 * num_travi_falda_per_telaio
-    ml_trave_singola = round(sviluppo_falda, 2)
+    ml_trave_singola = round(sviluppo_falda if tipo_copertura == "Mono-falda" else 0.5 * (sviluppo_falda_sx + sviluppo_falda_dx), 2)
     
     num_pilastri_perim_principali = (num_telai - 2) * 2
     num_pilastri_perim_testata = 4 # i 4 angoli
@@ -765,21 +788,32 @@ def calcola_distinta_elementi(dati):
     
     h_gronda = dati['altezza_gronda']
 
+    h_g_sx = float(dati.get('altezza_gronda_sx', h_gronda))
+    h_g_dx = float(dati.get('altezza_gronda_dx', h_gronda))
+    h_c = float(dati['altezza_colmo'])
+    x_c = float(dati.get('x_colmo', dati.get('distanza_colmo_sx', B / 2.0)))
+
     if tipo_copertura == "Mono-falda":
-        sviluppo_falda = math.sqrt(B**2 + (dati['altezza_colmo'] - h_gronda)**2)
+        sviluppo_falda = math.hypot(B, h_c - h_g_sx)
         num_file_arcarecci = max(2, math.ceil(sviluppo_falda / i_arcarecci) + 1)
         mq_copertura = L * sviluppo_falda
         num_sub_falda = max(1, int(round(B / 5.0)))
         num_croci_cop = num_campate_cv * num_sub_falda
-        mq_timpani = 2 * (B * h_gronda + (B * (dati['altezza_colmo'] - h_gronda) / 2))
+        mq_timpani = 2 * (B * 0.5 * (h_g_sx + h_c))
     else:
-        half_luce = B / 2.0
-        sviluppo_falda = math.sqrt((half_luce)**2 + (dati['altezza_colmo'] - h_gronda)**2)
-        num_file_arcarecci = (math.ceil(sviluppo_falda / i_arcarecci) * 2) - 1
-        mq_copertura = L * sviluppo_falda * 2
-        num_sub_falda = max(1, int(round(half_luce / 5.0)))
-        num_croci_cop = num_campate_cv * (num_sub_falda * 2) 
-        mq_timpani = 2 * (B * h_gronda + (B * (dati['altezza_colmo'] - h_gronda) / 2))
+        luce_sx_d = max(0.01, min(B - 0.01, x_c)) if B > 0.02 else B / 2.0
+        luce_dx_d = max(0.0, B - luce_sx_d)
+        svil_sx_d = math.hypot(luce_sx_d, h_c - h_g_sx)
+        svil_dx_d = math.hypot(luce_dx_d, h_c - h_g_dx)
+        n_file_sx = math.ceil(svil_sx_d / i_arcarecci) + 1
+        n_file_dx = math.ceil(svil_dx_d / i_arcarecci) + 1
+        num_file_arcarecci = max(3, n_file_sx + n_file_dx - 1)
+        mq_copertura = L * (svil_sx_d + svil_dx_d)
+        num_sub_sx = max(1, int(round(luce_sx_d / 5.0)))
+        num_sub_dx = max(1, int(round(luce_dx_d / 5.0)))
+        num_croci_cop = num_campate_cv * (num_sub_sx + num_sub_dx)
+        area_timpano_sing = 0.5 * (h_g_sx + h_c) * luce_sx_d + 0.5 * (h_g_dx + h_c) * luce_dx_d
+        mq_timpani = 2 * area_timpano_sing
 
     ml_arcarecci = num_file_arcarecci * L
     
@@ -877,10 +911,15 @@ def calcola_logistica_trasporti(dati, distinta):
     cat_low = categoria_struttura.lower()
     is_acc_str = any(w in cat_low for w in ("acciaio", "metall", "reticolar"))
 
+    h_g_sx_l = float(dati.get('altezza_gronda_sx', h_gronda))
+    h_g_dx_l = float(dati.get('altezza_gronda_dx', h_gronda))
+    x_c_l = float(dati.get('x_colmo', dati.get('distanza_colmo_sx', luce / 2.0)))
     if tipo_copertura == "Mono-falda":
-        sviluppo_falda = math.sqrt(luce**2 + (h_colmo - h_gronda)**2)
+        sviluppo_falda = math.hypot(luce, h_colmo - h_g_sx_l)
     else:
-        sviluppo_falda = math.sqrt((luce / 2.0)**2 + (h_colmo - h_gronda)**2)
+        luce_sx_l = max(0.01, min(luce - 0.01, x_c_l)) if luce > 0.02 else luce / 2.0
+        luce_dx_l = max(0.0, luce - luce_sx_l)
+        sviluppo_falda = max(math.hypot(luce_sx_l, h_colmo - h_g_sx_l), math.hypot(luce_dx_l, h_colmo - h_g_dx_l))
 
     if categoria_struttura in ["Capriate", "Travi Reticolari"] and sviluppo_falda > 13.5:
         max_lunghezza_trave = min(13.50, sviluppo_falda / 2.0)
@@ -1381,7 +1420,19 @@ def genera_word_report(dati, distinta, logistica):
     doc.add_paragraph(f"Zona Vento: {dati.get('zona_vento', 'N.D.')} | Pressione: {dati.get('pressione_vento', 'N.D.')}")
     doc.add_paragraph(f"Azione Sismica: {dati.get('zona_sismica', 'N.D.')}")
     doc.add_paragraph(f"Dimensioni Edificio: Lunghezza {dati.get('lunghezza_edificio', 0.0)} m | Larghezza {dati.get('luce_totale', 0.0)} m")
-    doc.add_paragraph(f"Altezze: Gronda {dati.get('altezza_gronda', 0.0)} m | Inclinazione {dati.get('inclinazione_gradi', 0.0)}° (Colmo calc. {dati.get('altezza_colmo', 0.0):.2f} m)")
+    if dati.get('tipo_copertura') == "Mono-falda":
+        doc.add_paragraph(
+            f"Altezze e Pendenza: Gronda Sx {dati.get('altezza_gronda_sx', dati.get('altezza_gronda', 0.0)):.2f} m | "
+            f"Colmo Dx {dati.get('altezza_colmo', 0.0):.2f} m | Inclinazione {dati.get('inclinazione_sx_gradi', dati.get('inclinazione_gradi', 0.0)):.2f}°"
+        )
+    else:
+        doc.add_paragraph(
+            f"Altezze e Pendenze: Gronda Sx {dati.get('altezza_gronda_sx', dati.get('altezza_gronda', 0.0)):.2f} m | "
+            f"Gronda Dx {dati.get('altezza_gronda_dx', dati.get('altezza_gronda', 0.0)):.2f} m | "
+            f"Distanza Colmo da Sx {dati.get('x_colmo', dati.get('luce_totale', 0.0)/2.0):.2f} m | "
+            f"Altezza Colmo {dati.get('altezza_colmo', 0.0):.2f} m | "
+            f"Inclinazioni calc.: Sx {dati.get('inclinazione_sx_gradi', 0.0):.2f}° / Dx {dati.get('inclinazione_dx_gradi', 0.0):.2f}°"
+        )
     doc.add_paragraph(f"Interasse Portali: {dati.get('interasse_portali', 0.0)} m -> N. Campate: {dati.get('num_campate', 0)}")
     doc.add_paragraph(f"Categoria Struttura: {dati.get('categoria_struttura', 'N.D.')} | Copertura: {dati.get('tipo_copertura', 'Bi-falda')} | Tipologia: {dati.get('tipo_travatura', 'N.D.')}")
     
@@ -3277,12 +3328,20 @@ def genera_dxf_edificio(dati, distinta):
     if sbalzo_arc_sx > 0.0 or sbalzo_arc_dx > 0.0:
         msp.add_lwpolyline([(0, y_arc_sx), (B, y_arc_sx), (B, y_arc_dx), (0, y_arc_dx), (0, y_arc_sx)], dxfattribs={'color': 3})
 
+    h_gronda_sx_dxf = float(dati.get('altezza_gronda_sx', h_gronda))
+    h_gronda_dx_dxf = float(dati.get('altezza_gronda_dx', h_gronda))
+    x_colmo_dxf = float(dati.get('x_colmo', dati.get('distanza_colmo_sx', B / 2.0)))
+    if tipo_cop == "Mono-falda":
+        x_colmo_dxf = B
+    else:
+        x_colmo_dxf = max(0.01, min(B - 0.01, x_colmo_dxf)) if B > 0.02 else B / 2.0
+
     if num_appoggi == 2:
         x_pil = [0.0, B]
     elif num_appoggi == 3:
-        x_pil = [0.0, B / 2.0, B]
+        x_pil = [0.0, x_colmo_dxf if tipo_cop != "Mono-falda" else B / 2.0, B]
     else:
-        x_pil = [0.0, B / 3.0, (2.0 * B) / 3.0, B]
+        x_pil = [B * k / (num_appoggi - 1) for k in range(num_appoggi)]
 
     for y in y_portali_dxf:
         msp.add_line((0, y), (B, y), dxfattribs={'color': 1})
@@ -3307,16 +3366,19 @@ def genera_dxf_edificio(dati, distinta):
     msp.add_line((x_off - 2.0, 0), (x_off + B + 2.0, 0), dxfattribs={'color': 8})
     for xp in x_pil:
         if tipo_cop == "Mono-falda":
-            hp = h_gronda + (h_colmo - h_gronda) * (xp / B)
+            hp = h_gronda_sx_dxf + (h_colmo - h_gronda_sx_dxf) * (xp / max(1e-6, B))
         else:
-            hp = h_gronda + (h_colmo - h_gronda) * (xp / (B / 2.0)) if xp <= B / 2.0 else h_colmo - (h_colmo - h_gronda) * ((xp - B / 2.0) / (B / 2.0))
+            if xp <= x_colmo_dxf:
+                hp = h_gronda_sx_dxf + (h_colmo - h_gronda_sx_dxf) * (xp / max(1e-6, x_colmo_dxf))
+            else:
+                hp = h_colmo - (h_colmo - h_gronda_dx_dxf) * ((xp - x_colmo_dxf) / max(1e-6, B - x_colmo_dxf))
         msp.add_line((x_off + xp, 0), (x_off + xp, hp), dxfattribs={'color': 5})
         
     if tipo_cop == "Mono-falda":
-        msp.add_line((x_off, h_gronda), (x_off + B, h_colmo), dxfattribs={'color': 1})
+        msp.add_line((x_off, h_gronda_sx_dxf), (x_off + B, h_colmo), dxfattribs={'color': 1})
     else:
-        msp.add_line((x_off, h_gronda), (x_off + B / 2.0, h_colmo), dxfattribs={'color': 1})
-        msp.add_line((x_off + B / 2.0, h_colmo), (x_off + B, h_gronda), dxfattribs={'color': 1})
+        msp.add_line((x_off, h_gronda_sx_dxf), (x_off + x_colmo_dxf, h_colmo), dxfattribs={'color': 1})
+        msp.add_line((x_off + x_colmo_dxf, h_colmo), (x_off + B, h_gronda_dx_dxf), dxfattribs={'color': 1})
         
     with tempfile.NamedTemporaryFile(delete=False, suffix=".dxf") as tmp:
         tmp_path = tmp.name
@@ -3766,11 +3828,16 @@ def calcola_posizione_controventi(dati):
     tipo_cop = str(dati.get('tipo_copertura', 'Bi-falda'))
     q_sk = float(dati.get('qsk', 1.50))
 
+    H_g_sx = float(dati.get('altezza_gronda_sx', H_g))
+    H_g_dx = float(dati.get('altezza_gronda_dx', H_g))
+    x_c_contr = float(dati.get('x_colmo', dati.get('distanza_colmo_sx', B / 2.0)))
     # 1. Area esposta del timpano e quota trasferita in gronda/copertura (55% superiore; 45% va diretto a terra)
     if tipo_cop == "Mono-falda":
-        A_timpano = B * 0.5 * (H_g + H_c)
+        A_timpano = B * 0.5 * (H_g_sx + H_c)
     else:
-        A_timpano = B * H_g + 0.5 * B * max(0.0, H_c - H_g)
+        l_sx_c = max(0.01, min(B - 0.01, x_c_contr)) if B > 0.02 else B / 2.0
+        l_dx_c = max(0.0, B - l_sx_c)
+        A_timpano = 0.5 * (H_g_sx + H_c) * l_sx_c + 0.5 * (H_g_dx + H_c) * l_dx_c
     A_timpano_copertura = 0.55 * A_timpano
 
     # Pressione vento (da stringa es. "0.82 kN/mq" o default 0.80)
@@ -4120,7 +4187,8 @@ with tab_principale:
             "testo_commerciale", "maps_url_ui", "comune_cantiere_ui", "quota_cantiere_ui",
             "num_campate_cap", "sbalzo_arc_sx", "sbalzo_arc_dx",
             "lunghezza_edificio_ui", "interasse_portali_ui", "luce_totale_ui",
-            "altezza_gronda_ui", "inclinazione_gradi_ui", "tipo_copertura_ui",
+            "altezza_gronda_sx_ui", "altezza_gronda_dx_ui", "distanza_colmo_sx_ui",
+            "altezza_colmo_ui", "altezza_gronda_ui", "inclinazione_gradi_ui", "tipo_copertura_ui",
             "categoria_struttura", "tipo_travatura", "num_appoggi",
             "posizione_arc", "tipo_isolante", "spessore_pannello",
             "tipo_isolante_parete", "spessore_pannello_parete",
@@ -4167,7 +4235,6 @@ with tab_principale:
         quota_cantiere_ui = st.number_input("Quota altimetrica s.l.m. (m)", min_value=0.0, max_value=4500.0, value=0.0, step=10.0, key="quota_cantiere_ui")
 
     st.markdown("### 📐 Dimensioni Geometriche dell'Edificio (Modificabili)")
-    col_dim1, col_dim2, col_dim3, col_dim4, col_dim5 = st.columns(5)
     st.markdown("#### 📐 Campate Longitudinali e Sbalzi Arcarecci in Testata")
     col_cap_c1, col_cap_c2, col_cap_c3 = st.columns(3)
     with col_cap_c1:
@@ -4214,14 +4281,58 @@ with tab_principale:
         f"Sbalzi testata: Sx **{sbalzo_arc_sx:.2f} m** / Dx **{sbalzo_arc_dx:.2f} m** | "
         f"Lunghezza totale copertura = **{lunghezza_edificio:.2f} m** (Luce gov. arcarecci = **{luce_arcarecci_gov:.2f} m**)"
     )
-    with col_dim3: luce_totale_ui = st.number_input("Luce Totale / Larghezza (m)", min_value=0.0, value=39.6, step=0.1, format="%.2f", key="luce_totale_ui")
-    with col_dim4: altezza_gronda_ui = st.number_input("Altezza Gronda (m)", min_value=0.0, value=9.0, step=0.5, format="%.1f", key="altezza_gronda_ui")
-    with col_dim5: inclinazione_gradi_ui = st.number_input("Inclinazione Falda (°)", min_value=1.0, max_value=45.0, value=10.0, step=0.5, format="%.1f", key="inclinazione_gradi_ui")
+    st.markdown("#### 📐 Sezione Trasversale, Altezza Gronde, Colmo e Inclinazioni Automatiche")
+    col_t_cop, col_luce = st.columns([1, 2])
+    with col_t_cop:
+        tipo_copertura_ui = st.selectbox("Tipo di Copertura", ["Bi-falda", "Mono-falda"], key="tipo_copertura_ui")
+    with col_luce:
+        luce_totale_ui = st.number_input("Luce Totale / Larghezza (m)", min_value=0.0, value=39.6, step=0.1, format="%.2f", key="luce_totale_ui")
+
+    if tipo_copertura_ui == "Mono-falda":
+        col_g_sx, col_h_c, col_inc_m = st.columns(3)
+        with col_g_sx:
+            altezza_gronda_sx_ui = st.number_input("Gronda Sx (m)", min_value=0.0, value=6.0, step=0.1, format="%.2f", key="altezza_gronda_sx_ui")
+        with col_h_c:
+            altezza_colmo_ui = st.number_input("Altezza Colmo / Gronda Dx (m)", min_value=0.0, value=9.0, step=0.1, format="%.2f", key="altezza_colmo_ui")
+        altezza_gronda_dx_ui = altezza_colmo_ui
+        distanza_colmo_sx_ui = luce_totale_ui
+        luce_sx_calc = luce_totale_ui
+        luce_dx_calc = 0.0
+        inc_sx_deg = math.degrees(math.atan2(altezza_colmo_ui - altezza_gronda_sx_ui, luce_sx_calc)) if luce_sx_calc > 0 else 0.0
+        inc_dx_deg = 0.0
+        inc_sx_pct = ((altezza_colmo_ui - altezza_gronda_sx_ui) / luce_sx_calc * 100.0) if luce_sx_calc > 0 else 0.0
+        inc_dx_pct = 0.0
+        with col_inc_m:
+            st.metric("Inclinazione Falda (Calc.)", f"{inc_sx_deg:.2f}° ({inc_sx_pct:.1f}%)")
+    else:
+        col_g_sx, col_g_dx, col_d_colmo, col_h_c = st.columns(4)
+        with col_g_sx:
+            altezza_gronda_sx_ui = st.number_input("Gronda Sx (m)", min_value=0.0, value=9.0, step=0.1, format="%.2f", key="altezza_gronda_sx_ui")
+        with col_g_dx:
+            altezza_gronda_dx_ui = st.number_input("Gronda Dx (m)", min_value=0.0, value=9.0, step=0.1, format="%.2f", key="altezza_gronda_dx_ui")
+        with col_d_colmo:
+            distanza_colmo_sx_ui = st.number_input("Distanza Colmo da Sx (m)", min_value=0.0, value=round(luce_totale_ui / 2.0, 2) if luce_totale_ui > 0 else 0.0, step=0.1, format="%.2f", key="distanza_colmo_sx_ui")
+        with col_h_c:
+            altezza_colmo_ui = st.number_input("Altezza Colmo (m)", min_value=0.0, value=12.5, step=0.1, format="%.2f", key="altezza_colmo_ui")
+
+        luce_sx_calc = distanza_colmo_sx_ui
+        luce_dx_calc = max(0.0, luce_totale_ui - distanza_colmo_sx_ui)
+        inc_sx_deg = math.degrees(math.atan2(altezza_colmo_ui - altezza_gronda_sx_ui, luce_sx_calc)) if luce_sx_calc > 0 else 0.0
+        inc_dx_deg = math.degrees(math.atan2(altezza_colmo_ui - altezza_gronda_dx_ui, luce_dx_calc)) if luce_dx_calc > 0 else 0.0
+        inc_sx_pct = ((altezza_colmo_ui - altezza_gronda_sx_ui) / luce_sx_calc * 100.0) if luce_sx_calc > 0 else 0.0
+        inc_dx_pct = ((altezza_colmo_ui - altezza_gronda_dx_ui) / luce_dx_calc * 100.0) if luce_dx_calc > 0 else 0.0
+
+        c_riep1, c_riep2, c_riep3 = st.columns(3)
+        c_riep1.metric("Falda Sx (L / Inclinazione)", f"{luce_sx_calc:.2f} m  |  {inc_sx_deg:.2f}°", f"Pendenza: {inc_sx_pct:.1f}%", delta_color="off")
+        c_riep2.metric("Falda Dx (L / Inclinazione)", f"{luce_dx_calc:.2f} m  |  {inc_dx_deg:.2f}°", f"Pendenza: {inc_dx_pct:.1f}%", delta_color="off")
+        c_riep3.metric("Quota Colmo / Dislivello Gronde", f"H = {altezza_colmo_ui:.2f} m", f"ΔGronda Sx-Dx: {abs(altezza_gronda_sx_ui - altezza_gronda_dx_ui):.2f} m", delta_color="off")
+
+    altezza_gronda_ui = max(altezza_gronda_sx_ui, altezza_gronda_dx_ui) if tipo_copertura_ui != "Mono-falda" else altezza_gronda_sx_ui
+    inclinazione_gradi_ui = max(abs(inc_sx_deg), abs(inc_dx_deg))
 
     st.markdown("### 🏛️ Configurazione Telaio e Travatura")
     col_g1, col_g2, col_g3 = st.columns(3)
     with col_g1:
-        tipo_copertura_ui = st.selectbox("Tipo di Copertura", ["Bi-falda", "Mono-falda"], key="tipo_copertura_ui")
         if tipo_copertura_ui == "Mono-falda":
             categoria_struttura = "Portali ad anima piena"
             st.info("Mono-falda: Struttura vincolata a Portali ad anima piena")
@@ -4295,21 +4406,25 @@ with tab_principale:
         st.button("🔄 Reset Modulo", use_container_width=True, key="reset_main_btn", on_click=azzera_dati, args=("principale",))
             
     if btn_calc_principale:
-        if lunghezza_edificio_ui <= 0 or interasse_portali_ui <= 0 or luce_totale_ui <= 0 or altezza_gronda_ui <= 0 or inclinazione_gradi_ui <= 0:
-            st.warning("⚠️ Inserisci tutte le dimensioni geometriche con valori superiori a zero prima di eseguire il calcolo.")
+        errore_geom = None
+        if lunghezza_edificio_ui <= 0 or interasse_portali_ui <= 0 or luce_totale_ui <= 0 or altezza_gronda_sx_ui <= 0 or altezza_colmo_ui <= 0:
+            errore_geom = "⚠️ Inserisci tutte le dimensioni geometriche con valori superiori a zero prima di eseguire il calcolo."
+        elif tipo_copertura_ui == "Mono-falda" and altezza_colmo_ui <= altezza_gronda_sx_ui:
+            errore_geom = "⚠️ Per copertura Mono-falda l'Altezza Colmo deve essere maggiore della Gronda Sx."
+        elif tipo_copertura_ui != "Mono-falda" and (altezza_gronda_dx_ui <= 0 or distanza_colmo_sx_ui <= 0 or distanza_colmo_sx_ui >= luce_totale_ui):
+            errore_geom = "⚠️ La Distanza Colmo da Sx deve essere maggiore di 0 e strettamente minore della Luce Totale."
+        elif tipo_copertura_ui != "Mono-falda" and altezza_colmo_ui < max(altezza_gronda_sx_ui, altezza_gronda_dx_ui):
+            errore_geom = "⚠️ L'Altezza Colmo deve essere maggiore o uguale all'altezza di entrambe le gronde (Gronda Sx e Gronda Dx)."
+
+        if errore_geom:
+            st.warning(errore_geom)
         else:
             lat_estratta, lon_estratta, place_url = estrai_dati_da_url_maps(maps_url_ui)
             comune_finale = comune_cantiere_ui if comune_cantiere_ui else place_url
             
             num_campate_calc = max(1, int(round(lunghezza_edificio_ui / interasse_portali_ui)))
             impianto_fv_desc = "Presente (20 kg/mq)" if impianto_fv else "Assente"
-            
-            # Calcolo altezza colmo in base alla pendenza e tipologia falda
-            angolo_rad = math.radians(inclinazione_gradi_ui)
-            if tipo_copertura_ui == "Mono-falda":
-                altezza_colmo_calc = altezza_gronda_ui + luce_totale_ui * math.tan(angolo_rad)
-            else:
-                altezza_colmo_calc = altezza_gronda_ui + (luce_totale_ui / 2.0) * math.tan(angolo_rad)
+            altezza_colmo_calc = altezza_colmo_ui
             
             dati_base = {
                 'lunghezza_edificio': lunghezza_edificio,
@@ -4319,8 +4434,18 @@ with tab_principale:
                 'sbalzo_arcarecci_sx': sbalzo_arc_sx,
                 'sbalzo_arcarecci_dx': sbalzo_arc_dx,
                 'luce_arcarecci_gov': luce_arcarecci_gov,
-                'luce_totale': luce_totale_ui, 'altezza_gronda': altezza_gronda_ui,
-                'inclinazione_gradi': inclinazione_gradi_ui, 'altezza_colmo': altezza_colmo_calc,
+                'luce_totale': luce_totale_ui,
+                'altezza_gronda': altezza_gronda_ui,
+                'altezza_gronda_sx': altezza_gronda_sx_ui,
+                'altezza_gronda_dx': altezza_gronda_dx_ui,
+                'x_colmo': distanza_colmo_sx_ui,
+                'distanza_colmo_sx': distanza_colmo_sx_ui,
+                'luce_falda_sx': luce_sx_calc,
+                'luce_falda_dx': luce_dx_calc,
+                'inclinazione_gradi': inclinazione_gradi_ui,
+                'inclinazione_sx_gradi': round(inc_sx_deg, 2),
+                'inclinazione_dx_gradi': round(inc_dx_deg, 2),
+                'altezza_colmo': altezza_colmo_calc,
                 'num_campate': num_campate_calc,
                 'tipo_copertura': tipo_copertura_ui, 'categoria_struttura': categoria_struttura,
                 'tipo_travatura': tipo_travatura, 'num_appoggi': num_appoggi,
