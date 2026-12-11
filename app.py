@@ -1839,14 +1839,45 @@ def genera_modello_3d(dati):
     lunghezza_edificio = float(dati.get('lunghezza_edificio', 25.0))
     interasse_portali = float(dati.get('interasse_portali', 5.0))
     luce_totale = float(dati.get('luce_totale', 15.0))
-    altezza_gronda = float(dati.get('altezza_gronda', 5.0))
+    altezza_gronda_sx = float(dati.get('altezza_gronda_sx', dati.get('altezza_gronda', 5.0)))
+    altezza_gronda_dx = float(dati.get('altezza_gronda_dx', dati.get('altezza_gronda', 5.0)))
     altezza_colmo = float(dati.get('altezza_colmo', 6.5))
-    tipo_copertura = dati.get('tipo_copertura', 'Bi-falda')
+    tipo_copertura = str(dati.get('tipo_copertura', 'Bi-falda'))
     categoria_struttura = str(dati.get('categoria_struttura', 'Portali ad anima piena'))
-    tipo_travatura = dati.get('tipo_travatura', 'Trave di falda giuntata in colmo')
-    num_appoggi = int(dati.get('num_appoggi', 2))
-    interasse_arcarecci = float(dati.get('interasse_arcarecci', 1.5))
+    tipo_travatura = str(dati.get('tipo_travatura', 'Trave di falda giuntata in colmo'))
+    num_appoggi = max(2, int(dati.get('num_appoggi', 2)))
+    interasse_arcarecci = max(0.30, float(dati.get('interasse_arcarecci', dati.get('passo_arcarecci_calc', 1.5))))
     posizione_arc = str(dati.get('posizione_arcarecci', 'Estradosso (Sopra trave)'))
+
+    if luce_totale <= 0.1:
+        luce_totale = 15.0
+    if altezza_gronda_sx <= 0.1:
+        altezza_gronda_sx = 5.0
+    if tipo_copertura == "Mono-falda":
+        altezza_gronda_dx = altezza_gronda_sx
+        x_colmo = luce_totale
+        if altezza_colmo < altezza_gronda_sx:
+            altezza_colmo = altezza_gronda_sx + 1.0
+    else:
+        if altezza_gronda_dx <= 0.1:
+            altezza_gronda_dx = altezza_gronda_sx
+        x_colmo = float(dati.get('x_colmo', dati.get('luce_falda_sx', luce_totale / 2.0)))
+        if x_colmo <= 0.1 or x_colmo >= luce_totale - 0.1:
+            x_colmo = luce_totale / 2.0
+        if altezza_colmo < max(altezza_gronda_sx, altezza_gronda_dx):
+            altezza_colmo = max(altezza_gronda_sx, altezza_gronda_dx) + 1.0
+
+    luce_sx = x_colmo
+    luce_dx = max(0.0, luce_totale - x_colmo)
+    sviluppo_sx = math.hypot(luce_sx, altezza_colmo - altezza_gronda_sx)
+    sviluppo_dx = 0.0 if tipo_copertura == "Mono-falda" else math.hypot(luce_dx, altezza_colmo - altezza_gronda_dx)
+
+    def _z_tetto(x_val):
+        if tipo_copertura == "Mono-falda" or x_colmo <= 1e-6:
+            return altezza_gronda_sx + (altezza_colmo - altezza_gronda_sx) * (x_val / max(1e-6, luce_totale))
+        if x_val <= x_colmo:
+            return altezza_gronda_sx + (altezza_colmo - altezza_gronda_sx) * (x_val / x_colmo)
+        return altezza_colmo - (altezza_colmo - altezza_gronda_dx) * ((x_val - x_colmo) / max(1e-6, luce_dx))
 
     luci_campate = dati.get('luci_campate', [])
     sbalzo_arc_sx = float(dati.get('sbalzo_arcarecci_sx', 0.0))
@@ -1857,7 +1888,7 @@ def genera_modello_3d(dati):
             y_portali.append(y_portali[-1] + float(lc))
         num_campate = len(luci_campate)
     else:
-        num_campate = max(1, int(round(lunghezza_edificio / interasse_portali)))
+        num_campate = max(1, int(round(lunghezza_edificio / max(0.5, interasse_portali))))
         y_portali = [i * interasse_portali for i in range(num_campate + 1)]
 
     y_arc_start = -sbalzo_arc_sx
@@ -1876,7 +1907,7 @@ def genera_modello_3d(dati):
         dati,
         ("sez_pilastro", "sezione_pilastro", "profilo_pilastro", "pilastro_sezione"),
         def_b=0.40 if mat_pil == "cap" else (0.18 if mat_pil == "acciaio" else 0.20),
-        def_h=0.40 if mat_pil == "cap" else max(0.24, round(altezza_gronda / 16.0, 2)),
+        def_h=0.40 if mat_pil == "cap" else max(0.24, round(max(altezza_gronda_sx, altezza_gronda_dx) / 16.0, 2)),
         def_forma="I" if mat_pil == "acciaio" else "rect"
     )
     if mat_pil == "cap":
@@ -1891,29 +1922,37 @@ def genera_modello_3d(dati):
         forma_pil = "rect"
         col_pil, lbl_pil = "#B88246", "Pilastri (Legno BSH)"
 
-    # 2) Travi principali / Capriate (Acciaio / Legno)
+    # 2) Travi principali / Capriate / Reticolari (Acciaio / Legno)
     forma_tr = "I" if mat_tr == "acciaio" else "rect"
+    luce_gov = max(luce_sx, luce_dx) if tipo_copertura != "Mono-falda" else luce_totale
     b_tr, h_tr, _ = _estrai_sezione_3d(
         dati,
         ("sez_trave", "sezione_trave", "profilo_trave", "trave_sezione", "sez_puntone"),
         def_b=0.16,
-        def_h=max(0.32, round((luce_totale / max(1, num_appoggi - 1)) / 22.0, 2)),
+        def_h=max(0.32, round((luce_gov / max(1, num_appoggi - 1)) / 14.0, 2)),
         def_forma=forma_tr
     )
     b_cat, h_cat, _ = _estrai_sezione_3d(
         dati, ("sez_catena", "sezione_catena", "catena_sezione"),
-        def_b=0.16, def_h=max(0.24, round(luce_totale / 45.0, 2)), def_forma=forma_tr
+        def_b=0.16, def_h=max(0.22, round(luce_totale / 48.0, 2)), def_forma=forma_tr
     )
+    forma_cat = forma_tr
     b_mon, h_mon, _ = _estrai_sezione_3d(
-        dati, ("sez_monaco", "sezione_monaco", "monaco_sezione"),
-        def_b=0.16, def_h=0.20, def_forma=forma_tr
+        dati, ("sez_monaco", "sezione_monaco", "monaco_sezione", "sez_diagonale"),
+        def_b=0.14, def_h=0.18, def_forma=forma_tr
     )
+    forma_mon = forma_tr
+
     if mat_tr == "acciaio":
         col_tr, col_cat, col_mon = "#4A77A8", "#5B84B1", "#769ECB"
-        lbl_tr, lbl_cat, lbl_mon = "Travi / Puntoni (Acciaio)", "Catene (Acciaio)", "Monaci / Aste (Acciaio)"
+        lbl_tr = "Travi / Correnti Sup. (Acciaio)"
+        lbl_cat = "Catene / Correnti Inf. (Acciaio)"
+        lbl_mon = "Monaci / Diagonali / Montanti (Acciaio)"
     else:
         col_tr, col_cat, col_mon = "#C9965B", "#8E6234", "#A9743E"
-        lbl_tr, lbl_cat, lbl_mon = "Travi / Puntoni (Legno BSH)", "Catene (Legno BSH)", "Monaci / Aste (Legno BSH)"
+        lbl_tr = "Travi / Correnti Sup. (Legno BSH)"
+        lbl_cat = "Catene / Correnti Inf. (Legno BSH)"
+        lbl_mon = "Monaci / Diagonali / Montanti (Legno BSH)"
 
     # 3) Arcarecci (Legno / Acciaio)
     forma_arc = "I" if mat_arc == "acciaio" else "rect"
@@ -1968,116 +2007,342 @@ def genera_modello_3d(dati):
     mesh_mont_long = _MeshBuilder3D("#4A7A8C", "Montanti Longitudinali")
     mesh_contr_cop = _MeshBuilder3D(col_c_cop, lbl_c_cop)
     mesh_contr_par = _MeshBuilder3D(col_c_par, lbl_c_par)
+
     if num_appoggi == 2:
         x_pilastri = [0.0, luce_totale]
     elif num_appoggi == 3:
-        x_pilastri = [0.0, luce_totale / 2.0, luce_totale]
+        x_pilastri = [0.0, x_colmo if tipo_copertura != "Mono-falda" else luce_totale / 2.0, luce_totale]
     else:
-        x_pilastri = [0.0, luce_totale / 3.0, (2.0 * luce_totale) / 3.0, luce_totale]
+        x_pilastri = [luce_totale * k / (num_appoggi - 1) for k in range(num_appoggi)]
 
-    # 1. Portali trasversali (Pilastri + Piastre di base + Travi di falda / Capriate)
+    def _z_catena(x_val):
+        return altezza_gronda_sx + (altezza_gronda_dx - altezza_gronda_sx) * (x_val / max(1e-6, luce_totale))
+
+    # 1. Portali trasversali (Pilastri + Piastre di base + Travi / Capriate / Reticolari)
+    cat_low = categoria_struttura.lower()
+    trav_low = tipo_travatura.lower()
+
     for y in y_portali:
         for x in x_pilastri:
-            if tipo_copertura == "Mono-falda":
-                h_p = altezza_gronda + (altezza_colmo - altezza_gronda) * (x / luce_totale)
-            else:
-                if x <= luce_totale / 2.0:
-                    h_p = altezza_gronda + (altezza_colmo - altezza_gronda) * (x / (luce_totale / 2.0))
-                else:
-                    h_p = altezza_colmo - (altezza_colmo - altezza_gronda) * ((x - luce_totale / 2.0) / (luce_totale / 2.0))
-
+            h_p = _z_tetto(x)
             mesh_pilastri.aggiungi_piastra_base(x, y, 0.0, bx=h_pil + 0.14, by=b_pil + 0.14, spessore=0.025)
             mesh_pilastri.aggiungi_asta(
                 (x, y, 0.025), (x, y, h_p),
                 b=b_pil, h=h_pil, forma=forma_pil, up_hint=(1.0, 0.0, 0.0), allineamento="centro"
             )
 
-        if categoria_struttura == "Capriate":
-            if "forma_cat" not in locals():
-                b_cat, h_cat, forma_cat = 0.20, 0.24, "rett"
-            if "forma_punt" not in locals():
-                b_punt, h_punt, forma_punt = 0.20, 0.24, "rett"
+        # --- RAMO A: CAPRIATE ---
+        if "capriat" in cat_low:
+            z_colmo_cat = _z_catena(x_colmo)
+            h_freccia = max(0.30, altezza_colmo - z_colmo_cat)
+
             mesh_catene.aggiungi_asta(
-                (0.0, y, altezza_gronda), (luce_totale, y, altezza_gronda),
+                (0.0, y, altezza_gronda_sx), (luce_totale, y, altezza_gronda_dx),
                 b=b_cat, h=h_cat, forma=forma_cat, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
             )
-            mesh_travi.aggiungi_asta(
-                (0.0, y, altezza_gronda), (luce_totale / 2.0, y, altezza_colmo),
-                b=b_tr, h=h_tr, forma=forma_tr, up_hint=(0.0, 0.0, 1.0), allineamento="estradosso_giu"
-            )
-            mesh_travi.aggiungi_asta(
-                (luce_totale / 2.0, y, altezza_colmo), (luce_totale, y, altezza_gronda),
-                b=b_tr, h=h_tr, forma=forma_tr, up_hint=(0.0, 0.0, 1.0), allineamento="estradosso_giu"
-            )
-            if tipo_travatura in ["Con Monaco", "Classica o alla Palladiana", "Composta o a doppia catena"]:
-                mesh_monaci.aggiungi_asta(
-                    (luce_totale / 2.0, y, altezza_gronda), (luce_totale / 2.0, y, altezza_colmo),
-                    b=b_mon, h=h_mon, forma=forma_mon, up_hint=(1.0, 0.0, 0.0), allineamento="centro"
-                )
-            if tipo_travatura in ["Classica o alla Palladiana", "Composta o a doppia catena"]:
-                z_saetta_base = altezza_gronda + (altezza_colmo - altezza_gronda) * 0.25
-                z_puntone_mid = altezza_gronda + (altezza_colmo - altezza_gronda) * 0.5
-                mesh_monaci.aggiungi_asta(
-                    (luce_totale / 2.0, y, z_saetta_base), (luce_totale / 4.0, y, z_puntone_mid),
-                    b=b_mon * 0.85, h=h_mon * 0.85, forma=forma_mon, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
-                )
-                mesh_monaci.aggiungi_asta(
-                    (luce_totale / 2.0, y, z_saetta_base), (3.0 * luce_totale / 4.0, y, z_puntone_mid),
-                    b=b_mon * 0.85, h=h_mon * 0.85, forma=forma_mon, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
-                )
-            if tipo_travatura == "Composta o a doppia catena":
-                z_cat2 = altezza_gronda + (altezza_colmo - altezza_gronda) * 0.5
-                mesh_catene.aggiungi_asta(
-                    (luce_totale / 4.0, y, z_cat2), (3.0 * luce_totale / 4.0, y, z_cat2),
-                    b=b_cat * 0.9, h=h_cat * 0.9, forma=forma_cat, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
-                )
-                mesh_monaci.aggiungi_asta(
-                    (luce_totale / 4.0, y, altezza_gronda), (luce_totale / 4.0, y, z_cat2),
-                    b=b_mon * 0.8, h=h_mon * 0.8, forma=forma_mon, up_hint=(1.0, 0.0, 0.0), allineamento="centro"
-                )
-                mesh_monaci.aggiungi_asta(
-                    (3.0 * luce_totale / 4.0, y, altezza_gronda), (3.0 * luce_totale / 4.0, y, z_cat2),
-                    b=b_mon * 0.8, h=h_mon * 0.8, forma=forma_mon, up_hint=(1.0, 0.0, 0.0), allineamento="centro"
-                )
-        else:
             if tipo_copertura == "Mono-falda":
                 mesh_travi.aggiungi_asta(
-                    (0.0, y, altezza_gronda), (luce_totale, y, altezza_colmo),
+                    (0.0, y, altezza_gronda_sx), (luce_totale, y, altezza_colmo),
                     b=b_tr, h=h_tr, forma=forma_tr, up_hint=(0.0, 0.0, 1.0), allineamento="estradosso_giu"
                 )
             else:
                 mesh_travi.aggiungi_asta(
-                    (0.0, y, altezza_gronda), (luce_totale / 2.0, y, altezza_colmo),
+                    (0.0, y, altezza_gronda_sx), (x_colmo, y, altezza_colmo),
                     b=b_tr, h=h_tr, forma=forma_tr, up_hint=(0.0, 0.0, 1.0), allineamento="estradosso_giu"
                 )
                 mesh_travi.aggiungi_asta(
-                    (luce_totale / 2.0, y, altezza_colmo), (luce_totale, y, altezza_gronda),
+                    (x_colmo, y, altezza_colmo), (luce_totale, y, altezza_gronda_dx),
                     b=b_tr, h=h_tr, forma=forma_tr, up_hint=(0.0, 0.0, 1.0), allineamento="estradosso_giu"
                 )
+
+            if tipo_copertura != "Mono-falda":
+                is_semplice = (
+                    "semplice" in trav_low
+                    and "monaco" not in trav_low
+                    and "palladian" not in trav_low
+                    and "compost" not in trav_low
+                    and "polonceau" not in trav_low
+                    and "inglese" not in trav_low
+                )
+                is_polonceau = "polonceau" in trav_low
+                is_inglese = "inglese" in trav_low
+                is_composta = ("compost" in trav_low or "doppia catena" in trav_low)
+                is_palladiana = ("palladian" in trav_low or "classica" in trav_low)
+                has_monaco = (not is_semplice and not is_polonceau)
+
+                x_mid_sx = 0.5 * x_colmo
+                x_mid_dx = x_colmo + 0.5 * luce_dx
+                z_mid_sx = _z_tetto(x_mid_sx)
+                z_mid_dx = _z_tetto(x_mid_dx)
+
+                if is_polonceau:
+                    z_nodo_sx = 0.5 * (_z_catena(x_mid_sx) + z_mid_sx) - 0.12 * h_freccia
+                    z_nodo_dx = 0.5 * (_z_catena(x_mid_dx) + z_mid_dx) - 0.12 * h_freccia
+                    mesh_monaci.aggiungi_asta(
+                        (x_mid_sx, y, z_mid_sx), (x_mid_sx, y, z_nodo_sx),
+                        b=b_mon * 0.85, h=h_mon * 0.85, forma=forma_mon, up_hint=(1.0, 0.0, 0.0), allineamento="centro"
+                    )
+                    mesh_monaci.aggiungi_asta(
+                        (x_mid_dx, y, z_mid_dx), (x_mid_dx, y, z_nodo_dx),
+                        b=b_mon * 0.85, h=h_mon * 0.85, forma=forma_mon, up_hint=(1.0, 0.0, 0.0), allineamento="centro"
+                    )
+                    mesh_catene.aggiungi_asta(
+                        (0.0, y, altezza_gronda_sx), (x_mid_sx, y, z_nodo_sx),
+                        b=b_cat * 0.75, h=h_cat * 0.75, forma=forma_cat, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                    )
+                    mesh_catene.aggiungi_asta(
+                        (x_mid_sx, y, z_nodo_sx), (x_colmo, y, altezza_colmo),
+                        b=b_cat * 0.75, h=h_cat * 0.75, forma=forma_cat, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                    )
+                    mesh_catene.aggiungi_asta(
+                        (luce_totale, y, altezza_gronda_dx), (x_mid_dx, y, z_nodo_dx),
+                        b=b_cat * 0.75, h=h_cat * 0.75, forma=forma_cat, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                    )
+                    mesh_catene.aggiungi_asta(
+                        (x_mid_dx, y, z_nodo_dx), (x_colmo, y, altezza_colmo),
+                        b=b_cat * 0.75, h=h_cat * 0.75, forma=forma_cat, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                    )
+                else:
+                    if has_monaco:
+                        mesh_monaci.aggiungi_asta(
+                            (x_colmo, y, z_colmo_cat), (x_colmo, y, altezza_colmo),
+                            b=b_mon, h=h_mon, forma=forma_mon, up_hint=(1.0, 0.0, 0.0), allineamento="centro"
+                        )
+
+                    if is_inglese:
+                        for xm, zm in ((x_mid_sx, z_mid_sx), (x_mid_dx, z_mid_dx)):
+                            mesh_monaci.aggiungi_asta(
+                                (xm, y, _z_catena(xm)), (xm, y, zm),
+                                b=b_mon * 0.85, h=h_mon * 0.85, forma=forma_mon, up_hint=(1.0, 0.0, 0.0), allineamento="centro"
+                            )
+                            mesh_monaci.aggiungi_asta(
+                                (xm, y, _z_catena(xm)), (x_colmo, y, altezza_colmo),
+                                b=b_mon * 0.85, h=h_mon * 0.85, forma=forma_mon, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                            )
+
+                    if is_palladiana or is_composta:
+                        z_saetta_base = z_colmo_cat + h_freccia * 0.15
+                        mesh_monaci.aggiungi_asta(
+                            (x_colmo, y, z_saetta_base), (x_mid_sx, y, z_mid_sx),
+                            b=b_mon * 0.85, h=h_mon * 0.85, forma=forma_mon, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                        )
+                        mesh_monaci.aggiungi_asta(
+                            (x_colmo, y, z_saetta_base), (x_mid_dx, y, z_mid_dx),
+                            b=b_mon * 0.85, h=h_mon * 0.85, forma=forma_mon, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                        )
+
+                    if is_composta:
+                        mesh_catene.aggiungi_asta(
+                            (x_mid_sx, y, z_mid_sx), (x_mid_dx, y, z_mid_dx),
+                            b=b_cat * 0.9, h=h_cat * 0.9, forma=forma_cat, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                        )
+                        mesh_monaci.aggiungi_asta(
+                            (x_mid_sx, y, _z_catena(x_mid_sx)), (x_mid_sx, y, z_mid_sx),
+                            b=b_mon * 0.8, h=h_mon * 0.8, forma=forma_mon, up_hint=(1.0, 0.0, 0.0), allineamento="centro"
+                        )
+                        mesh_monaci.aggiungi_asta(
+                            (x_mid_dx, y, _z_catena(x_mid_dx)), (x_mid_dx, y, z_mid_dx),
+                            b=b_mon * 0.8, h=h_mon * 0.8, forma=forma_mon, up_hint=(1.0, 0.0, 0.0), allineamento="centro"
+                        )
+            else:
+                x_mid_m = 0.5 * luce_totale
+                mesh_monaci.aggiungi_asta(
+                    (x_mid_m, y, _z_catena(x_mid_m)), (x_mid_m, y, _z_tetto(x_mid_m)),
+                    b=b_mon * 0.85, h=h_mon * 0.85, forma=forma_mon, up_hint=(1.0, 0.0, 0.0), allineamento="centro"
+                )
+                mesh_monaci.aggiungi_asta(
+                    (x_mid_m, y, _z_catena(x_mid_m)), (luce_totale, y, altezza_colmo),
+                    b=b_mon * 0.85, h=h_mon * 0.85, forma=forma_mon, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                )
+
+        # --- RAMO B: TRAVI RETICOLARI (Pratt, Howe, Warren, Long, Vierendeel) ---
+        elif "reticolar" in cat_low:
+            freccia_netta = altezza_colmo - min(altezza_gronda_sx, altezza_gronda_dx)
+            h_offset_inf = max(0.0, 0.90 - freccia_netta)
+
+            def _z_corr_inf(x_val):
+                return _z_catena(x_val) - h_offset_inf
+
+            if tipo_copertura == "Mono-falda":
+                mesh_travi.aggiungi_asta(
+                    (0.0, y, altezza_gronda_sx), (luce_totale, y, altezza_colmo),
+                    b=b_cat, h=h_cat, forma=forma_tr, up_hint=(0.0, 0.0, 1.0), allineamento="estradosso_giu"
+                )
+            else:
+                mesh_travi.aggiungi_asta(
+                    (0.0, y, altezza_gronda_sx), (x_colmo, y, altezza_colmo),
+                    b=b_cat, h=h_cat, forma=forma_tr, up_hint=(0.0, 0.0, 1.0), allineamento="estradosso_giu"
+                )
+                mesh_travi.aggiungi_asta(
+                    (x_colmo, y, altezza_colmo), (luce_totale, y, altezza_gronda_dx),
+                    b=b_cat, h=h_cat, forma=forma_tr, up_hint=(0.0, 0.0, 1.0), allineamento="estradosso_giu"
+                )
+
+            mesh_catene.aggiungi_asta(
+                (0.0, y, _z_corr_inf(0.0)), (luce_totale, y, _z_corr_inf(luce_totale)),
+                b=b_cat, h=h_cat, forma=forma_cat, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+            )
+
+            if tipo_copertura == "Mono-falda":
+                n_campi_tot = max(4, int(round(luce_totale / 2.5)))
+                x_nodi_ret = [luce_totale * k / n_campi_tot for k in range(n_campi_tot + 1)]
+            else:
+                n_sx = max(2, int(round(luce_sx / 2.5)))
+                n_dx = max(2, int(round(luce_dx / 2.5)))
+                x_nodi_sx = [x_colmo * k / n_sx for k in range(n_sx + 1)]
+                x_nodi_dx = [x_colmo + luce_dx * k / n_dx for k in range(1, n_dx + 1)]
+                x_nodi_ret = x_nodi_sx + x_nodi_dx
+
+            is_warren = "warren" in trav_low
+            is_howe = "howe" in trav_low
+            is_long = "long" in trav_low
+            is_vierendeel = "vierendeel" in trav_low
+
+            b_aste_ret = b_mon * (1.15 if is_vierendeel else 0.85)
+            h_aste_ret = h_mon * (1.15 if is_vierendeel else 0.85)
+
+            if not is_warren:
+                for xn in x_nodi_ret:
+                    zt = _z_tetto(xn)
+                    zb = _z_corr_inf(xn)
+                    if abs(zt - zb) > 0.12:
+                        mesh_monaci.aggiungi_asta(
+                            (xn, y, zb), (xn, y, zt),
+                            b=b_aste_ret, h=h_aste_ret, forma=forma_mon, up_hint=(1.0, 0.0, 0.0), allineamento="centro"
+                        )
+
+            if not is_vierendeel:
+                for idx_b in range(len(x_nodi_ret) - 1):
+                    xa = x_nodi_ret[idx_b]
+                    xb = x_nodi_ret[idx_b + 1]
+                    zta, zba = _z_tetto(xa), _z_corr_inf(xa)
+                    ztb, zbb = _z_tetto(xb), _z_corr_inf(xb)
+                    lato_sx = (0.5 * (xa + xb)) <= x_colmo + 1e-6
+
+                    if abs(zta - zba) <= 0.12 or abs(ztb - zbb) <= 0.12:
+                        continue
+
+                    if is_long:
+                        mesh_monaci.aggiungi_asta(
+                            (xa, y, zba), (xb, y, ztb),
+                            b=b_aste_ret * 0.85, h=h_aste_ret * 0.85, forma=forma_mon, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                        )
+                        mesh_monaci.aggiungi_asta(
+                            (xa, y, zta), (xb, y, zbb),
+                            b=b_aste_ret * 0.85, h=h_aste_ret * 0.85, forma=forma_mon, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                        )
+                    elif is_warren:
+                        if idx_b % 2 == 0:
+                            mesh_monaci.aggiungi_asta(
+                                (xa, y, zba), (xb, y, ztb),
+                                b=b_aste_ret, h=h_aste_ret, forma=forma_mon, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                            )
+                        else:
+                            mesh_monaci.aggiungi_asta(
+                                (xa, y, zta), (xb, y, zbb),
+                                b=b_aste_ret, h=h_aste_ret, forma=forma_mon, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                            )
+                    elif is_howe:
+                        if lato_sx:
+                            mesh_monaci.aggiungi_asta(
+                                (xa, y, zba), (xb, y, ztb),
+                                b=b_aste_ret, h=h_aste_ret, forma=forma_mon, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                            )
+                        else:
+                            mesh_monaci.aggiungi_asta(
+                                (xa, y, zta), (xb, y, zbb),
+                                b=b_aste_ret, h=h_aste_ret, forma=forma_mon, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                            )
+                    else:
+                        if lato_sx:
+                            mesh_monaci.aggiungi_asta(
+                                (xa, y, zta), (xb, y, zbb),
+                                b=b_aste_ret, h=h_aste_ret, forma=forma_mon, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                            )
+                        else:
+                            mesh_monaci.aggiungi_asta(
+                                (xa, y, zba), (xb, y, ztb),
+                                b=b_aste_ret, h=h_aste_ret, forma=forma_mon, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                            )
+
+        # --- RAMO C: PORTALI AD ANIMA PIENA ---
+        else:
+            if "curv" in trav_low or "arco" in trav_low:
+                n_seg = 12
+                pts_arco = []
+                for s_i in range(n_seg + 1):
+                    t = s_i / n_seg
+                    xa = luce_totale * t
+                    z_lin = _z_catena(xa)
+                    denom = max(1e-6, x_colmo * (luce_totale - x_colmo))
+                    z_bump = (
+                        (altezza_colmo - _z_catena(x_colmo)) * (xa * (luce_totale - xa) / denom)
+                        if tipo_copertura != "Mono-falda"
+                        else (altezza_colmo - altezza_gronda_sx) * (t ** 0.75)
+                    )
+                    pts_arco.append((xa, y, z_lin + z_bump))
+                for s_i in range(n_seg):
+                    mesh_travi.aggiungi_asta(
+                        pts_arco[s_i], pts_arco[s_i + 1],
+                        b=b_tr, h=h_tr, forma=forma_tr, up_hint=(0.0, 0.0, 1.0), allineamento="estradosso_giu"
+                    )
+            else:
+                if tipo_copertura == "Mono-falda":
+                    mesh_travi.aggiungi_asta(
+                        (0.0, y, altezza_gronda_sx), (luce_totale, y, altezza_colmo),
+                        b=b_tr, h=h_tr, forma=forma_tr, up_hint=(0.0, 0.0, 1.0), allineamento="estradosso_giu"
+                    )
+                else:
+                    mesh_travi.aggiungi_asta(
+                        (0.0, y, altezza_gronda_sx), (x_colmo, y, altezza_colmo),
+                        b=b_tr, h=h_tr, forma=forma_tr, up_hint=(0.0, 0.0, 1.0), allineamento="estradosso_giu"
+                    )
+                    mesh_travi.aggiungi_asta(
+                        (x_colmo, y, altezza_colmo), (luce_totale, y, altezza_gronda_dx),
+                        b=b_tr, h=h_tr, forma=forma_tr, up_hint=(0.0, 0.0, 1.0), allineamento="estradosso_giu"
+                    )
+
+            if "tirant" in trav_low or "caten" in trav_low:
+                mesh_catene.aggiungi_asta(
+                    (0.0, y, altezza_gronda_sx), (luce_totale, y, altezza_gronda_dx),
+                    b=max(0.04, b_cat * 0.45), h=max(0.04, h_cat * 0.45), forma="rect", up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                )
+
+            if any(w in trav_low for w in ("rastremat", "variabil", "mensol", "fazzolett")):
+                l_faz_sx = min(2.2, 0.16 * luce_sx)
+                l_faz_dx = min(2.2, 0.16 * max(luce_dx, luce_sx))
+                if l_faz_sx > 0.3:
+                    mesh_travi.aggiungi_asta(
+                        (0.0, y, altezza_gronda_sx - 0.55 * h_tr),
+                        (l_faz_sx, y, _z_tetto(l_faz_sx) - 0.5 * h_tr),
+                        b=b_tr * 0.95, h=h_tr * 0.65, forma=forma_tr, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                    )
+                if l_faz_dx > 0.3 and tipo_copertura != "Mono-falda":
+                    mesh_travi.aggiungi_asta(
+                        (luce_totale, y, altezza_gronda_dx - 0.55 * h_tr),
+                        (luce_totale - l_faz_dx, y, _z_tetto(luce_totale - l_faz_dx) - 0.5 * h_tr),
+                        b=b_tr * 0.95, h=h_tr * 0.65, forma=forma_tr, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
+                    )
 
     # 2. Montanti di timpano e longitudinali
     passo_montanti_timpano = float(dati.get('passo_montanti_timpano', 0))
     num_mont_camp_timpano = int(dati.get('num_montanti_timpano_singolo', 0) / max(1, num_appoggi - 1))
     if passo_montanti_timpano > 0 and num_mont_camp_timpano > 0:
         x_montanti_timpano = []
-        for x_start in x_pilastri[:-1]:
+        for idx_p in range(len(x_pilastri) - 1):
+            x_start = x_pilastri[idx_p]
+            x_end = x_pilastri[idx_p + 1]
+            passo_loc = (x_end - x_start) / (num_mont_camp_timpano + 1)
             for m in range(1, num_mont_camp_timpano + 1):
-                x_m = x_start + m * passo_montanti_timpano
-                if x_m < x_start + (luce_totale / (num_appoggi - 1)) - 0.1:
+                x_m = x_start + m * passo_loc
+                if x_m < x_end - 0.1:
                     x_montanti_timpano.append(x_m)
 
         for y_fac in [0.0, y_portali[-1]]:
             for xm in x_montanti_timpano:
-                if tipo_copertura == "Mono-falda":
-                    zm = altezza_gronda + (altezza_colmo - altezza_gronda) * (xm / luce_totale)
-                else:
-                    zm = (
-                        altezza_gronda + (altezza_colmo - altezza_gronda) * (xm / (luce_totale / 2.0))
-                        if xm <= luce_totale / 2.0
-                        else altezza_colmo - (altezza_colmo - altezza_gronda) * ((xm - luce_totale / 2.0) / (luce_totale / 2.0))
-                    )
+                zm = _z_tetto(xm)
                 mesh_mont_timp.aggiungi_asta(
-                    (xm, y_fac, 0.0), (xm, y_fac, zm - h_tr * 0.5),
+                    (xm, y_fac, 0.0), (xm, y_fac, max(0.3, zm - h_tr * 0.5)),
                     b=b_mt, h=h_mt, forma=forma_mt, up_hint=(0.0, 1.0, 0.0), allineamento="centro"
                 )
 
@@ -2092,54 +2357,44 @@ def genera_modello_3d(dati):
                 if y_m < y_start + luce_c_curr - 0.1:
                     y_montanti_long.append(y_m)
 
-        for x_wall in [0.0, luce_totale]:
+        for x_wall, h_wall in ((0.0, altezza_gronda_sx), (luce_totale, altezza_colmo if tipo_copertura == "Mono-falda" else altezza_gronda_dx)):
             for ym in y_montanti_long:
                 mesh_mont_long.aggiungi_asta(
-                    (x_wall, ym, 0.0), (x_wall, ym, altezza_gronda),
+                    (x_wall, ym, 0.0), (x_wall, ym, h_wall),
                     b=b_mt, h=h_mt, forma=forma_mt, up_hint=(1.0, 0.0, 0.0), allineamento="centro"
                 )
 
-    # 3. Arcarecci (posizionati realmente all'estradosso o a filo intradosso della trave + sbalzi Sx/Dx)
+    # 3. Arcarecci (simmetrici o asimmetrici sulle singole falde + sbalzi Sx/Dx)
     allin_arc = "intradosso_su" if "Estradosso" in posizione_arc else "estradosso_giu"
     if tipo_copertura == "Mono-falda":
-        x_arc_list = []
-        curr = 0.0
-        while curr <= luce_totale - 1e-5:
-            x_arc_list.append(curr)
-            curr += interasse_arcarecci
-        if not x_arc_list or abs(x_arc_list[-1] - luce_totale) > 1e-5:
-            x_arc_list.append(luce_totale)
-
+        n_campi_m = max(1, math.ceil(sviluppo_sx / interasse_arcarecci))
+        x_arc_list = [luce_totale * k / n_campi_m for k in range(n_campi_m + 1)]
         for x_val in x_arc_list:
-            z_val = altezza_gronda + (altezza_colmo - altezza_gronda) * (x_val / luce_totale)
+            z_val = _z_tetto(x_val)
             mesh_arcarecci.aggiungi_asta(
                 (x_val, y_arc_start, z_val), (x_val, y_arc_end, z_val),
                 b=b_arc, h=h_arc, forma=forma_arc, up_hint=(0.0, 0.0, 1.0), allineamento=allin_arc
             )
     else:
-        half_luce = luce_totale / 2.0
-        x_arc_left = []
-        curr = 0.0
-        while curr <= half_luce - 1e-5:
-            x_arc_left.append(curr)
-            curr += interasse_arcarecci
-        if not x_arc_left or abs(x_arc_left[-1] - half_luce) > 1e-5:
-            x_arc_left.append(half_luce)
+        n_campi_sx = max(1, math.ceil(sviluppo_sx / interasse_arcarecci))
+        n_campi_dx = max(1, math.ceil(sviluppo_dx / interasse_arcarecci))
+        x_arc_left = [x_colmo * k / n_campi_sx for k in range(n_campi_sx + 1)]
+        x_arc_right = [x_colmo + luce_dx * k / n_campi_dx for k in range(n_campi_dx + 1)]
 
         for x_val in x_arc_left:
-            z_val = altezza_gronda + (altezza_colmo - altezza_gronda) * (x_val / half_luce)
+            z_val = _z_tetto(x_val)
             mesh_arcarecci.aggiungi_asta(
                 (x_val, y_arc_start, z_val), (x_val, y_arc_end, z_val),
                 b=b_arc, h=h_arc, forma=forma_arc, up_hint=(0.0, 0.0, 1.0), allineamento=allin_arc
             )
-            if x_val < half_luce - 1e-5:
-                x_right = luce_totale - x_val
-                mesh_arcarecci.aggiungi_asta(
-                    (x_right, y_arc_start, z_val), (x_right, y_arc_end, z_val),
-                    b=b_arc, h=h_arc, forma=forma_arc, up_hint=(0.0, 0.0, 1.0), allineamento=allin_arc
-                )
+        for x_val in x_arc_right[1:]:
+            z_val = _z_tetto(x_val)
+            mesh_arcarecci.aggiungi_asta(
+                (x_val, y_arc_start, z_val), (x_val, y_arc_end, z_val),
+                b=b_arc, h=h_arc, forma=forma_arc, up_hint=(0.0, 0.0, 1.0), allineamento=allin_arc
+            )
 
-    # 4. Controventi di falda e di parete nelle campate calcolate (geometria reale su nodi arcarecci/travi)
+    # 4. Controventi di falda e di parete nelle campate calcolate
     raw_indici = dati.get('campate_controventi_indici', None)
     if isinstance(raw_indici, list) and len(raw_indici) > 0:
         campate_controventi = [int(i) for i in raw_indici if isinstance(i, (int, float)) and 0 <= int(i) < num_campate]
@@ -2147,7 +2402,6 @@ def genera_modello_3d(dati):
         campate_controventi, _, _, _ = calcola_posizione_controventi(dati)
 
     def _nodi_falda_su_arcarecci(x_nodes_all, x_start, x_end, dy_camp, dz_falda):
-        """Suddivide la falda sui nodi reali degli arcarecci per mantenere diagonali vicine a 45°."""
         luce_f = abs(x_end - x_start)
         lung_f = math.hypot(luce_f, dz_falda)
         n_sub = max(1, int(round(lung_f / max(1.0, dy_camp))))
@@ -2168,10 +2422,9 @@ def genera_modello_3d(dati):
             y2 = y_portali[idx + 1]
             dy_c = max(0.5, y2 - y1)
 
-            # A) Controventi di parete: dal nodo di base (z=0.05) all'intradosso della trave (altezza_gronda - h_tr)
             z_bot_par = 0.05
-            z_top_sx = max(z_bot_par + 0.5, altezza_gronda - h_tr)
-            z_top_dx = max(z_bot_par + 0.5, (altezza_colmo if tipo_copertura == "Mono-falda" else altezza_gronda) - h_tr)
+            z_top_sx = max(z_bot_par + 0.5, altezza_gronda_sx - h_tr)
+            z_top_dx = max(z_bot_par + 0.5, (altezza_colmo if tipo_copertura == "Mono-falda" else altezza_gronda_dx) - h_tr)
 
             for x_w, z_t in ((0.0, z_top_sx), (luce_totale, z_top_dx)):
                 h_netta = z_t - z_bot_par
@@ -2183,39 +2436,35 @@ def genera_modello_3d(dati):
                     mesh_contr_par.aggiungi_asta((x_w, y1, za), (x_w, y2, zb), b=b_c_par, h=h_c_par, up_hint=(1.0, 0.0, 0.0))
                     mesh_contr_par.aggiungi_asta((x_w, y2, za), (x_w, y1, zb), b=b_c_par, h=h_c_par, up_hint=(1.0, 0.0, 0.0))
                     if lv < n_livelli - 1:
-                        # Rompitratta orizzontale intermedio tra i due specchi sovrapposti
                         mesh_contr_par.aggiungi_asta((x_w, y1, zb), (x_w, y2, zb), b=b_c_par * 1.25, h=h_c_par * 1.25, up_hint=(0.0, 0.0, 1.0))
 
-            # B) Controventi di copertura: all'estradosso delle travi principali (sotto gli arcarecci), suddivisi sui nodi arcarecci
             z_offset_estradosso = -0.5 * h_c_cop
             if tipo_copertura == "Mono-falda":
-                nodi_x = _nodi_falda_su_arcarecci(x_arc_list, 0.0, luce_totale, dy_c, altezza_colmo - altezza_gronda)
+                nodi_x = _nodi_falda_su_arcarecci(x_arc_list, 0.0, luce_totale, dy_c, altezza_colmo - altezza_gronda_sx)
                 for j in range(len(nodi_x) - 1):
                     xa, xb = nodi_x[j], nodi_x[j + 1]
-                    za = altezza_gronda + (altezza_colmo - altezza_gronda) * (xa / luce_totale) + z_offset_estradosso
-                    zb = altezza_gronda + (altezza_colmo - altezza_gronda) * (xb / luce_totale) + z_offset_estradosso
+                    za = _z_tetto(xa) + z_offset_estradosso
+                    zb = _z_tetto(xb) + z_offset_estradosso
                     mesh_contr_cop.aggiungi_asta((xa, y1, za), (xb, y2, zb), b=b_c_cop, h=h_c_cop)
                     mesh_contr_cop.aggiungi_asta((xb, y1, zb), (xa, y2, za), b=b_c_cop, h=h_c_cop)
             else:
-                half_l = luce_totale / 2.0
-                # Falda sinistra (0 -> half_l)
-                nodi_sx = _nodi_falda_su_arcarecci(x_arc_left, 0.0, half_l, dy_c, altezza_colmo - altezza_gronda)
+                nodi_sx = _nodi_falda_su_arcarecci(x_arc_left, 0.0, x_colmo, dy_c, altezza_colmo - altezza_gronda_sx)
                 for j in range(len(nodi_sx) - 1):
                     xa, xb = nodi_sx[j], nodi_sx[j + 1]
-                    za = altezza_gronda + (altezza_colmo - altezza_gronda) * (xa / half_l) + z_offset_estradosso
-                    zb = altezza_gronda + (altezza_colmo - altezza_gronda) * (xb / half_l) + z_offset_estradosso
+                    za = _z_tetto(xa) + z_offset_estradosso
+                    zb = _z_tetto(xb) + z_offset_estradosso
                     mesh_contr_cop.aggiungi_asta((xa, y1, za), (xb, y2, zb), b=b_c_cop, h=h_c_cop)
                     mesh_contr_cop.aggiungi_asta((xb, y1, zb), (xa, y2, za), b=b_c_cop, h=h_c_cop)
 
-                # Falda destra (half_l -> luce_totale) simmetrica sui medesimi nodi arcarecci
-                nodi_dx = [luce_totale - xv for xv in reversed(nodi_sx)]
+                nodi_dx = _nodi_falda_su_arcarecci(x_arc_right, x_colmo, luce_totale, dy_c, altezza_colmo - altezza_gronda_dx)
                 for j in range(len(nodi_dx) - 1):
                     xa, xb = nodi_dx[j], nodi_dx[j + 1]
-                    za = altezza_colmo - (altezza_colmo - altezza_gronda) * ((xa - half_l) / half_l) + z_offset_estradosso
-                    zb = altezza_colmo - (altezza_colmo - altezza_gronda) * ((xb - half_l) / half_l) + z_offset_estradosso
+                    za = _z_tetto(xa) + z_offset_estradosso
+                    zb = _z_tetto(xb) + z_offset_estradosso
                     mesh_contr_cop.aggiungi_asta((xa, y1, za), (xb, y2, zb), b=b_c_cop, h=h_c_cop)
                     mesh_contr_cop.aggiungi_asta((xb, y1, zb), (xa, y2, za), b=b_c_cop, h=h_c_cop)
-    # 5. Baraccatura delle pareti (correnti orizzontali su pareti longitudinali e timpani)
+
+    # 5. Baraccatura delle pareti (correnti orizzontali su pareti longitudinali e timpani asimmetrici)
     tipo_isolante_parete = str(dati.get('tipo_isolante_parete', 'Pannello Sandwich'))
     if "Nessuno" not in tipo_isolante_parete and "Aperto" not in tipo_isolante_parete:
         passo_bar = float(dati.get('passo_baraccatura', dati.get('interasse_baraccatura', 0.0)))
@@ -2237,10 +2486,9 @@ def genera_modello_3d(dati):
         y_in_parete = y_portali[0]
         y_fin_parete = y_portali[-1]
 
-        # A) Pareti longitudinali (X = 0 e X = luce_totale) a filo esterno dei pilastri
         for x_w, h_top_w, dir_out in (
-            (0.0, altezza_gronda, -1.0),
-            (luce_totale, altezza_colmo if tipo_copertura == "Mono-falda" else altezza_gronda, 1.0)
+            (0.0, altezza_gronda_sx, -1.0),
+            (luce_totale, altezza_colmo if tipo_copertura == "Mono-falda" else altezza_gronda_dx, 1.0)
         ):
             x_bar_center = x_w + dir_out * (0.5 * h_pil + 0.5 * b_bar)
             z_min_b = 0.25
@@ -2255,14 +2503,13 @@ def genera_modello_3d(dati):
                     b=b_bar, h=h_bar, forma=forma_bar, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
                 )
 
-        # B) Pareti di testata / Timpani (Y = 0 e Y = y_portali[-1]) a filo esterno del portale
         z_min_t = 0.25
-        z_max_gronda_t = max(z_min_t + 0.4, altezza_gronda - 0.12)
+        h_gronda_min = min(altezza_gronda_sx, altezza_gronda_dx)
+        z_max_gronda_t = max(z_min_t + 0.4, h_gronda_min - 0.12)
         n_campi_t = max(1, int(math.ceil((z_max_gronda_t - z_min_t) / passo_bar)))
         dz_t = (z_max_gronda_t - z_min_t) / n_campi_t
         z_livelli_timpano = [z_min_t + k_t * dz_t for k_t in range(n_campi_t + 1)]
 
-        # Livelli orizzontali nel triangolo/trapezio di timpano sopra la quota di gronda
         z_tri = z_livelli_timpano[-1] + passo_bar
         while z_tri < altezza_colmo - 0.25:
             z_livelli_timpano.append(z_tri)
@@ -2271,19 +2518,17 @@ def genera_modello_3d(dati):
         for y_t, dir_out_y in ((y_in_parete, -1.0), (y_fin_parete, 1.0)):
             y_bar_center = y_t + dir_out_y * (0.5 * b_pil + 0.5 * b_bar)
             for z_curr in z_livelli_timpano:
-                if z_curr <= altezza_gronda:
-                    x1_b, x2_b = 0.0, luce_totale
+                if z_curr <= altezza_gronda_sx:
+                    x1_b = 0.0
                 else:
-                    dz_falda = max(0.05, altezza_colmo - altezza_gronda)
-                    rapporto_h = min(0.95, (z_curr - altezza_gronda) / dz_falda)
-                    if tipo_copertura == "Mono-falda":
-                        x1_b = luce_totale * rapporto_h
-                        x2_b = luce_totale
-                    else:
-                        half_l = luce_totale / 2.0
-                        dx_rientro = half_l * rapporto_h
-                        x1_b = dx_rientro
-                        x2_b = luce_totale - dx_rientro
+                    dz_sx = max(0.05, altezza_colmo - altezza_gronda_sx)
+                    x1_b = x_colmo * min(1.0, (z_curr - altezza_gronda_sx) / dz_sx)
+
+                if tipo_copertura == "Mono-falda" or z_curr <= altezza_gronda_dx:
+                    x2_b = luce_totale
+                else:
+                    dz_dx = max(0.05, altezza_colmo - altezza_gronda_dx)
+                    x2_b = luce_totale - luce_dx * min(1.0, (z_curr - altezza_gronda_dx) / dz_dx)
 
                 if (x2_b - x1_b) > 0.60:
                     mesh_baraccatura.aggiungi_asta(
@@ -2292,7 +2537,6 @@ def genera_modello_3d(dati):
                         b=b_bar, h=h_bar, forma=forma_bar, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
                     )
 
-    # Aggiunta di tutti i gruppi solidi 3D alla figura
     for gruppo in (
         mesh_pilastri, mesh_travi, mesh_catene, mesh_monaci,
         mesh_arcarecci, mesh_baraccatura, mesh_mont_timp, mesh_mont_long,
@@ -2301,8 +2545,9 @@ def genera_modello_3d(dati):
         gruppo.aggiungi_a_figura(fig)
 
     y_tot_vis = y_arc_end - y_arc_start
+    titolo_asim = f" | Asimmetrico ({luce_sx:.1f}m / {luce_dx:.1f}m)" if (tipo_copertura != "Mono-falda" and abs(luce_sx - luce_dx) > 0.05) else ""
     fig.update_layout(
-        title=f"Modello 3D Solido Sezioni Reali ({num_campate} Campate, {num_campate + 1} Telai - {tipo_travatura})",
+        title=f"Modello 3D Solido Sezioni Reali ({num_campate} Campate, {num_campate + 1} Telai - {categoria_struttura}: {tipo_travatura}{titolo_asim})",
         scene=dict(
             xaxis_title=f"Larghezza X ({luce_totale:.2f} m)",
             yaxis_title=f"Lunghezza Y ({y_tot_vis:.2f} m)",
