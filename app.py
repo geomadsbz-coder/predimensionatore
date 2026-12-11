@@ -1993,6 +1993,10 @@ def genera_modello_3d(dati):
             )
 
         if categoria_struttura == "Capriate":
+            if "forma_cat" not in locals():
+                b_cat, h_cat, forma_cat = 0.20, 0.24, "rett"
+            if "forma_punt" not in locals():
+                b_punt, h_punt, forma_punt = 0.20, 0.24, "rett"
             mesh_catene.aggiungi_asta(
                 (0.0, y, altezza_gronda), (luce_totale, y, altezza_gronda),
                 b=b_cat, h=h_cat, forma=forma_cat, up_hint=(0.0, 0.0, 1.0), allineamento="centro"
