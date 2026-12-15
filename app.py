@@ -13,6 +13,8 @@ import re
 import requests
 import math
 import pandas as pd
+from dataclasses import dataclass, asdict
+from typing import Dict, List, Optional, Tuple
 
 # --- FUNZIONE GLOBALE DI RESET DATI TRAMITE CALLBACK ---
 def azzera_dati(modulo="tutto"):
@@ -324,6 +326,150 @@ def estrai_parametri_ntc_da_coordinate_e_comune(lat, lon, comune_input=""):
     luogo_str = f"{comune_display} - Alt. stimata: {altitudine_stimata}m - {zona_neve}"
     return luogo_str, qsk, zona_vento, f"{pressione_vento} kN/mq", zona_sismica, altitudine_stimata
 
+
+# ==============================================================================
+# MODULO GEOMETRIA TELAIO (FALDE SIMMETRICHE E ASIMMETRICHE)
+# ==============================================================================
+@dataclass
+class GeometriaTelaio:
+    luce_totale: float
+    h_gronda_sx: float
+    h_gronda_dx: float
+    distanza_colmo_sx: float
+    distanza_colmo_dx: float
+    h_colmo: float
+    pendenza_sx_perc: float
+    pendenza_dx_perc: float
+    angolo_sx_deg: float
+    angolo_dx_deg: float
+    lunghezza_falda_sx: float
+    lunghezza_falda_dx: float
+    sviluppo_copertura_m: float
+    altezza_media: float
+    is_asimmetrico: bool
+    nodi_sezione: List[Tuple[float, float]]
+
+    def to_dict(self) -> Dict:
+        return asdict(self)
+
+
+def calcola_geometria_telaio(
+    luce_totale: float,
+    h_gronda_sx: float,
+    h_gronda_dx: Optional[float] = None,
+    distanza_colmo_sx: Optional[float] = None,
+    pendenza_sx_perc: Optional[float] = None,
+    pendenza_dx_perc: Optional[float] = None,
+    h_colmo: Optional[float] = None,
+) -> Dict:
+    """
+    Calcola la geometria esatta di un telaio a doppia falda simmetrica o asimmetrica
+    (anche con altezze di gronda sinistra e destra indipendenti) o mono-falda.
+    """
+    if luce_totale <= 0:
+        raise ValueError("La luce totale deve essere maggiore di zero.")
+    if h_gronda_sx <= 0:
+        raise ValueError("L'altezza di gronda sinistra deve essere maggiore di zero.")
+
+    h_dx = float(h_gronda_dx) if h_gronda_dx is not None else float(h_gronda_sx)
+    h_sx = float(h_gronda_sx)
+    L = float(luce_totale)
+
+    # Caso 1: Date entrambe le pendenze (in %) e le altezze di gronda Sx e Dx
+    if pendenza_sx_perc is not None and pendenza_dx_perc is not None and distanza_colmo_sx is None and h_colmo is None:
+        m_sx = float(pendenza_sx_perc) / 100.0
+        m_dx = float(pendenza_dx_perc) / 100.0
+        if (m_sx + m_dx) <= 1e-6:
+            x_colmo = L / 2.0
+            z_colmo = max(h_sx, h_dx)
+        else:
+            x_colmo = (h_dx - h_sx + m_dx * L) / (m_sx + m_dx)
+            if x_colmo <= 0.0:
+                x_colmo = 0.0
+                z_colmo = h_sx
+            elif x_colmo >= L:
+                x_colmo = L
+                z_colmo = h_dx
+            else:
+                z_colmo = h_sx + m_sx * x_colmo
+
+    # Caso 2: Data posizione orizzontale del colmo
+    elif distanza_colmo_sx is not None:
+        x_colmo = float(distanza_colmo_sx)
+        if not (0.0 <= x_colmo <= L):
+            raise ValueError(f"distanza_colmo_sx ({x_colmo} m) deve essere compresa tra 0 e {L} m.")
+        if h_colmo is not None:
+            z_colmo = float(h_colmo)
+        elif pendenza_sx_perc is not None and x_colmo > 0:
+            z_colmo = h_sx + (float(pendenza_sx_perc) / 100.0) * x_colmo
+        elif pendenza_dx_perc is not None and (L - x_colmo) > 0:
+            z_colmo = h_dx + (float(pendenza_dx_perc) / 100.0) * (L - x_colmo)
+        else:
+            z_colmo = max(h_sx, h_dx)
+
+    # Caso 3: Data quota colmo + pendenza_sx_perc
+    elif h_colmo is not None and pendenza_sx_perc is not None:
+        z_colmo = float(h_colmo)
+        m_sx = float(pendenza_sx_perc) / 100.0
+        x_colmo = (z_colmo - h_sx) / m_sx if m_sx > 1e-6 else L / 2.0
+        x_colmo = max(0.0, min(L, x_colmo))
+
+    # Caso 4: Default simmetrico (pendenza_sx_perc fornita o 10%)
+    else:
+        m_sx = float(pendenza_sx_perc if pendenza_sx_perc is not None else 10.0) / 100.0
+        x_colmo = L / 2.0
+        z_colmo = h_sx + m_sx * x_colmo
+
+    dx_sx = x_colmo
+    dx_dx = L - x_colmo
+
+    pend_sx = ((z_colmo - h_sx) / dx_sx * 100.0) if dx_sx > 1e-6 else 0.0
+    pend_dx = ((z_colmo - h_dx) / dx_dx * 100.0) if dx_dx > 1e-6 else 0.0
+
+    ang_sx = math.degrees(math.atan2(z_colmo - h_sx, dx_sx)) if dx_sx > 1e-6 else 0.0
+    ang_dx = math.degrees(math.atan2(z_colmo - h_dx, dx_dx)) if dx_dx > 1e-6 else 0.0
+
+    len_sx = math.hypot(dx_sx, z_colmo - h_sx)
+    len_dx = math.hypot(dx_dx, z_colmo - h_dx)
+    sviluppo = len_sx + len_dx
+
+    area_sez = 0.5 * (h_sx + z_colmo) * dx_sx + 0.5 * (z_colmo + h_dx) * dx_dx
+    h_media = area_sez / L
+
+    is_asimmetrico = (
+        abs(h_sx - h_dx) > 1e-3
+        or abs(dx_sx - dx_dx) > 1e-3
+        or abs(pend_sx - pend_dx) > 1e-2
+    )
+
+    nodi = [
+        (0.0, 0.0),
+        (0.0, round(h_sx, 4)),
+        (round(x_colmo, 4), round(z_colmo, 4)),
+        (round(L, 4), round(h_dx, 4)),
+        (round(L, 4), 0.0),
+    ]
+
+    geom = GeometriaTelaio(
+        luce_totale=round(L, 4),
+        h_gronda_sx=round(h_sx, 4),
+        h_gronda_dx=round(h_dx, 4),
+        distanza_colmo_sx=round(dx_sx, 4),
+        distanza_colmo_dx=round(dx_dx, 4),
+        h_colmo=round(z_colmo, 4),
+        pendenza_sx_perc=round(pend_sx, 2),
+        pendenza_dx_perc=round(pend_dx, 2),
+        angolo_sx_deg=round(ang_sx, 2),
+        angolo_dx_deg=round(ang_dx, 2),
+        lunghezza_falda_sx=round(len_sx, 4),
+        lunghezza_falda_dx=round(len_dx, 4),
+        sviluppo_copertura_m=round(sviluppo, 4),
+        altezza_media=round(h_media, 4),
+        is_asimmetrico=is_asimmetrico,
+        nodi_sezione=nodi,
+    )
+    return geom.to_dict()
+
 def esegui_calcolo_deterministico(dati_geo):
     luce_totale = dati_geo['luce_totale']
     interasse = dati_geo['interasse_portali']
@@ -368,18 +514,32 @@ def esegui_calcolo_deterministico(dati_geo):
     h_gronda_dx = float(dati_geo.get('altezza_gronda_dx', h_gronda))
     x_colmo = float(dati_geo.get('x_colmo', dati_geo.get('distanza_colmo_sx', luce_totale / 2.0)))
     if tipo_copertura == "Mono-falda":
+        geom_telaio = calcola_geometria_telaio(
+            luce_totale=max(0.05, float(luce_totale)),
+            h_gronda_sx=max(0.05, h_gronda_sx),
+            h_gronda_dx=max(0.05, float(h_colmo)),
+            distanza_colmo_sx=max(0.05, float(luce_totale)),
+            h_colmo=max(0.05, float(h_colmo)),
+        )
         x_colmo = luce_totale
         luce_sx = luce_totale
         luce_dx = 0.0
-        sviluppo_falda_sx = math.hypot(luce_totale, h_colmo - h_gronda_sx)
+        sviluppo_falda_sx = geom_telaio['lunghezza_falda_sx']
         sviluppo_falda_dx = 0.0
         sviluppo_falda = sviluppo_falda_sx
     else:
         x_colmo = max(0.01, min(luce_totale - 0.01, x_colmo)) if luce_totale > 0.02 else luce_totale / 2.0
-        luce_sx = x_colmo
-        luce_dx = max(0.0, luce_totale - x_colmo)
-        sviluppo_falda_sx = math.hypot(luce_sx, h_colmo - h_gronda_sx)
-        sviluppo_falda_dx = math.hypot(luce_dx, h_colmo - h_gronda_dx)
+        geom_telaio = calcola_geometria_telaio(
+            luce_totale=max(0.05, float(luce_totale)),
+            h_gronda_sx=max(0.05, h_gronda_sx),
+            h_gronda_dx=max(0.05, h_gronda_dx),
+            distanza_colmo_sx=x_colmo,
+            h_colmo=max(0.05, float(h_colmo)),
+        )
+        luce_sx = geom_telaio['distanza_colmo_sx']
+        luce_dx = geom_telaio['distanza_colmo_dx']
+        sviluppo_falda_sx = geom_telaio['lunghezza_falda_sx']
+        sviluppo_falda_dx = geom_telaio['lunghezza_falda_dx']
         sviluppo_falda = max(sviluppo_falda_sx, sviluppo_falda_dx)
         
     num_campi_falda = math.ceil(sviluppo_falda / max_passo_arc)
@@ -764,7 +924,15 @@ def esegui_calcolo_deterministico(dati_geo):
         "note_tecniche": f"Calcolo esatto NTC 2018 con verifica antincendio ({classe_fuoco}) e {classe_servizio}. L={luce_totale}m, H_truss={H_truss:.2f}m.",
         "mu_neve": round(mu_neve, 2),
         "q_s_eff": round(q_s_eff, 2),
-        "tipo_ostacolo_neve": tipo_ostacolo
+        "tipo_ostacolo_neve": tipo_ostacolo,
+        "geometria_telaio": geom_telaio,
+        "is_asimmetrico": geom_telaio["is_asimmetrico"],
+        "sviluppo_falda_sx": geom_telaio["lunghezza_falda_sx"],
+        "sviluppo_falda_dx": geom_telaio["lunghezza_falda_dx"],
+        "sviluppo_copertura_m": geom_telaio["sviluppo_copertura_m"],
+        "pendenza_sx_perc": geom_telaio["pendenza_sx_perc"],
+        "pendenza_dx_perc": geom_telaio["pendenza_dx_perc"],
+        "nodi_sezione": geom_telaio["nodi_sezione"],
     }
     return risultati_deterministici
 
@@ -783,9 +951,12 @@ def calcola_distinta_elementi(dati):
     num_pilastri_interni = num_pilastri_totali - num_pilastri_perimetrali
     num_travi_falda = num_telai * (1 if tipo_copertura == "Mono-falda" else 2) 
 
-    campate_cv = [0, num_campate - 1]
+    raw_cv = dati.get('campate_controventi_indici', None)
+    if isinstance(raw_cv, (list, tuple)) and len(raw_cv) > 0:
+        campate_cv = [int(i) for i in raw_cv]
+    else:
+        campate_cv = [0, num_campate - 1]
     num_campate_cv = sum(1 for idx in campate_cv if 0 <= idx < num_campate)
-    
     h_gronda = dati['altezza_gronda']
 
     h_g_sx = float(dati.get('altezza_gronda_sx', h_gronda))
@@ -3802,143 +3973,234 @@ def estrai_parametri_ntc_da_coordinate_e_comune(lat, lon, comune, quota_manuale=
     luogo_base = re.sub(r"\s*(?:-\s*Alt\.\s*stimata:|\|\s*Quota:).*$", "", str(luogo_str)).strip()
     luogo_aggiornato = f"{luogo_base} | Quota: {quota_eff:.0f} m s.l.m. ({zona_neve})"
     return luogo_aggiornato, qsk_calcolato, zona_vento, press_vento_str, zona_sismica, quota_eff
-def calcola_posizione_controventi(dati):
+def calcola_posizione_controventi_dettagliata(
+    n_campate: int,
+    interasse_telai: float,
+    luce_totale: float,
+    h_gronda_sx: float,
+    h_gronda_dx: float,
+    h_colmo: float,
+    materiale_struttura: str = "Legno Lamellare GL24c",
+    q_vento_kpa: float = 0.75,
+    ag_sisma_g: float = 0.12,
+    peso_copertura_kpa: float = 1.60,
+    sezione_diagonale: str = "Tirante Acciaio Ø20 S275",
+    luci_campate: Optional[List[float]] = None,
+) -> Dict:
     """
-    Calcola gli indici ottimali delle campate da controventare (falda e parete)
-    in base a:
-    1. Quota parte delle azioni orizzontali longitudinali trasferite in copertura (NTC 2018)
-    2. Instabilità a compressione degli arcarecci puntoni (passo max <= 25 m tra controventi)
-    3. Limitazione delle coazioni termiche per edifici lunghi (L > 32 m)
-    4. Inclinazione ottimale delle diagonali (30° <= alpha <= 60°)
+    Calcola in modo realistico (NTC 2018) le spinte orizzontali di progetto (vento e sisma)
+    e la resistenza effettiva della singola campata controventata in funzione del materiale
+    e dell'inclinazione della diagonale, evitando il sovradimensionamento del numero di campate.
     """
-    luci_raw = dati.get('luci_campate', [])
+    if luci_campate and len(luci_campate) > 0:
+        luci = [float(x) for x in luci_campate]
+        n_campate = len(luci)
+        lunghezza_edificio = sum(luci)
+        interasse_rif = lunghezza_edificio / max(1, n_campate)
+    else:
+        if n_campate < 1:
+            raise ValueError("Il numero di campate deve essere almeno 1.")
+        luci = [float(interasse_telai)] * int(n_campate)
+        lunghezza_edificio = n_campate * interasse_telai
+        interasse_rif = float(interasse_telai)
+
+    h_media = 0.5 * (0.5 * (h_gronda_sx + h_colmo) + 0.5 * (h_colmo + h_gronda_dx))
+    area_testata = luce_totale * h_media
+    area_copertura_plani = luce_totale * lunghezza_edificio
+
+    # 1. Azione del vento longitudinale (NTC 2018 §3.3 / Circolare C3.3)
+    cpe_netto = 1.10
+    cf_attrito = 0.02
+    f_vento_testata = 0.5 * area_testata * q_vento_kpa * cpe_netto
+    f_vento_attrito = area_copertura_plani * q_vento_kpa * cf_attrito
+    spinta_vento_slu = 1.5 * (f_vento_testata + f_vento_attrito)
+
+    # 2. Azione sismica longitudinale SLV (NTC 2018 §7.3.3.2)
+    peso_pareti_quota = 0.35 * (2.0 * (luce_totale + lunghezza_edificio) * h_media)
+    w_sismico_kn = area_copertura_plani * peso_copertura_kpa + peso_pareti_quota
+
+    mat_lower = materiale_struttura.lower()
+    if "acciaio" in mat_lower or "s355" in mat_lower or "s275" in mat_lower:
+        q_fattore = 3.5
+        s_ampl = 1.25
+        f0 = 2.40
+    elif "xlam" in mat_lower or "clt" in mat_lower:
+        q_fattore = 2.5
+        s_ampl = 1.25
+        f0 = 2.40
+    else:
+        q_fattore = 2.5
+        s_ampl = 1.25
+        f0 = 2.40
+
+    lam = 0.85 if n_campate >= 2 else 1.0
+    sd_g = ag_sisma_g * s_ampl * f0 / q_fattore
+    spinta_sisma_slv = lam * sd_g * w_sismico_kn
+
+    taglio_progetto_kn = max(spinta_vento_slu, spinta_sisma_slv)
+
+    # 3. Capacità resistente orizzontale di UNA campata controventata (2 pareti longitudinali: Sx e Dx)
+    h_rif_parete = max(h_gronda_sx, h_gronda_dx)
+    ang_diag = math.atan2(h_rif_parete, max(0.5, interasse_rif))
+    cos_alpha = math.cos(ang_diag)
+
+    diag_lower = sezione_diagonale.lower()
+    if "24" in diag_lower:
+        n_rd_diag = 112.0
+    elif "20" in diag_lower:
+        n_rd_diag = 77.0
+    elif "16" in diag_lower:
+        n_rd_diag = 49.0
+    elif "legno" in diag_lower or "140x140" in diag_lower:
+        n_rd_diag = 65.0
+    elif "xlam" in diag_lower:
+        n_rd_diag = 95.0
+    else:
+        n_rd_diag = 77.0
+
+    capacita_singola_campata_kn = 2.0 * n_rd_diag * cos_alpha
+
+    # 4. Numero campate necessarie
+    n_teoriche = math.ceil(taglio_progetto_kn / max(capacita_singola_campata_kn, 1e-3))
+    if n_campate == 1:
+        n_richieste = 1
+    elif n_campate <= 3:
+        n_richieste = min(n_campate, max(1, n_teoriche))
+    else:
+        n_richieste = min(n_campate, max(2, n_teoriche))
+
+    # 5. Posizionamento ottimale simmetrico
+    indici: List[int] = []
+    if n_richieste == n_campate:
+        indici = list(range(n_campate))
+        criterio_testo = f"Tutte le {n_campate} campate controventate (F_Ed={taglio_progetto_kn:.1f} kN)"
+    elif n_richieste == 1:
+        indici = [n_campate // 2]
+        criterio_testo = f"1 campata centrale (F_Ed={taglio_progetto_kn:.1f} kN <= V_Rd={capacita_singola_campata_kn:.1f} kN)"
+    elif n_richieste == 2:
+        if lunghezza_edificio <= 36.0:
+            indici = [0, n_campate - 1]
+            criterio_testo = f"2 campate alle estremità per massima rigidezza torsionale (L={lunghezza_edificio:.1f} m <= 36 m)"
+        else:
+            indici = [1, n_campate - 2]
+            criterio_testo = f"2 campate interne simmetriche per svincolo dilatazione termica (L={lunghezza_edificio:.1f} m > 36 m)"
+    else:
+        step = (n_campate - 1) / (n_richieste - 1)
+        indici = sorted(list({round(i * step) for i in range(n_richieste)}))
+        while len(indici) < n_richieste:
+            for c in range(n_campate):
+                if c not in indici:
+                    indici.append(c)
+                    break
+        indici.sort()
+        criterio_testo = f"{n_richieste} campate distribuite simmetricamente lungo lo sviluppo ({lunghezza_edificio:.1f} m)"
+
+    capacita_totale_kn = n_richieste * capacita_singola_campata_kn
+    eta = taglio_progetto_kn / max(capacita_totale_kn, 1e-3)
+    sforzo_singola_diagonale_kn = (taglio_progetto_kn / (2.0 * n_richieste)) / max(cos_alpha, 0.1)
+
+    return {
+        "spinta_vento_kn": round(spinta_vento_slu, 2),
+        "spinta_sisma_kn": round(spinta_sisma_slv, 2),
+        "taglio_progetto_kn": round(taglio_progetto_kn, 2),
+        "azione_dominante": "Vento (SLU)" if spinta_vento_slu >= spinta_sisma_slv else "Sisma (SLV)",
+        "capacita_singola_campata_kn": round(capacita_singola_campata_kn, 2),
+        "n_campate_totali": n_campate,
+        "n_campate_controventate": n_richieste,
+        "indici_campate_controventate": indici,
+        "campate_numerazione_1based": [idx + 1 for idx in indici],
+        "rapporto_sfruttamento": round(eta, 3),
+        "verificato": eta <= 1.0,
+        "criterio_testo": criterio_testo,
+        "dettagli_tecnici": {
+            "angolo_diagonale_deg": round(math.degrees(ang_diag), 2),
+            "sforzo_assiale_diagonale_kn": round(sforzo_singola_diagonale_kn, 2),
+            "resistenza_diagonale_kn": round(n_rd_diag, 2),
+            "sezione_diagonale": sezione_diagonale,
+            "peso_sismico_totale_kn": round(w_sismico_kn, 2),
+        },
+    }
+
+
+def calcola_posizione_controventi(*args, **kwargs):
+    """
+    Interfaccia unificata per il calcolo dei controventi NTC 2018:
+    - Se invocata con il dizionario `dati` dell'app Streamlit: aggiorna `dati['dettagli_controventi']`
+      e restituisce `(indici_scelti, F_Ed_long, V_Rd_campata, criterio_testo)`.
+    - Se invocata con parametri espliciti (`n_campate, interasse_telai, luce_totale, ...`):
+      restituisce il dizionario completo di `calcola_posizione_controventi_dettagliata`.
+    """
+    if args and isinstance(args[0], dict):
+        dati = args[0]
+    elif "dati" in kwargs and isinstance(kwargs["dati"], dict):
+        dati = kwargs["dati"]
+    else:
+        return calcola_posizione_controventi_dettagliata(*args, **kwargs)
+
+    luci_raw = dati.get("luci_campate", [])
     if luci_raw and len(luci_raw) > 0:
         luci = [float(x) for x in luci_raw]
     else:
-        L_ed = float(dati.get('lunghezza_portali', dati.get('lunghezza_edificio', 20.0)))
-        i_p = max(1.0, float(dati.get('interasse_portali', 5.0)))
+        L_ed = float(dati.get("lunghezza_portali", dati.get("lunghezza_edificio", 20.0)))
+        i_p = max(1.0, float(dati.get("interasse_portali", 5.0)))
         n_est = max(1, int(round(L_ed / i_p)))
         luci = [L_ed / n_est] * n_est
 
     n = len(luci)
     L_portali = sum(luci)
-    B = float(dati.get('luce_totale', 15.0))
-    H_g = float(dati.get('altezza_gronda', 5.0))
-    H_c = float(dati.get('altezza_colmo', H_g + 1.0))
-    tipo_cop = str(dati.get('tipo_copertura', 'Bi-falda'))
-    q_sk = float(dati.get('qsk', 1.50))
+    interasse_medio = L_portali / max(1, n)
+    B = float(dati.get("luce_totale", 15.0))
+    H_g = float(dati.get("altezza_gronda", 5.0))
+    H_c = float(dati.get("altezza_colmo", H_g + 1.0))
+    H_g_sx = float(dati.get("altezza_gronda_sx", H_g))
+    H_g_dx = float(dati.get("altezza_gronda_dx", H_g))
 
-    H_g_sx = float(dati.get('altezza_gronda_sx', H_g))
-    H_g_dx = float(dati.get('altezza_gronda_dx', H_g))
-    x_c_contr = float(dati.get('x_colmo', dati.get('distanza_colmo_sx', B / 2.0)))
-    # 1. Area esposta del timpano e quota trasferita in gronda/copertura (55% superiore; 45% va diretto a terra)
-    if tipo_cop == "Mono-falda":
-        A_timpano = B * 0.5 * (H_g_sx + H_c)
-    else:
-        l_sx_c = max(0.01, min(B - 0.01, x_c_contr)) if B > 0.02 else B / 2.0
-        l_dx_c = max(0.0, B - l_sx_c)
-        A_timpano = 0.5 * (H_g_sx + H_c) * l_sx_c + 0.5 * (H_g_dx + H_c) * l_dx_c
-    A_timpano_copertura = 0.55 * A_timpano
-
-    # Pressione vento (da stringa es. "0.82 kN/mq" o default 0.80)
-    press_str = str(dati.get('pressione_vento', '0.80'))
+    press_str = str(dati.get("pressione_vento", "0.75"))
     m_v = re.search(r"([0-9]+(?:\.[0-9]+)?)", press_str)
-    q_vento = float(m_v.group(1)) if m_v else 0.80
+    q_vento = float(m_v.group(1)) if m_v else 0.75
 
-    # Spinta vento longitudinale SLU in copertura (cp_netto = 1.05, gamma_Q = 1.5)
-    F_vento_Ed = 1.5 * q_vento * 1.05 * A_timpano_copertura
-
-    # Imperfezioni geometriche globali (NTC 2018 / EC5: phi = 1/200 dei carichi verticali di copertura)
-    g_cop_stima = 0.65 + float(dati.get('carico_aggiuntivo', 0.0))
-    N_vert_Ed = (1.3 * g_cop_stima + 1.5 * q_sk) * B * L_portali
-    F_imp_Ed = 0.005 * N_vert_Ed
-
-    # Azione sismica longitudinale (massa copertura + metà superiore tamponamenti)
-    zona_sism = str(dati.get('zona_sismica', 'Zona 3'))
+    zona_sism = str(dati.get("zona_sismica", "Zona 3"))
     if "Zona 1" in zona_sism:
-        coeff_sism = 0.22
+        ag_sisma = 0.25
     elif "Zona 2" in zona_sism:
-        coeff_sism = 0.15
+        ag_sisma = 0.16
     elif "Zona 3" in zona_sism:
-        coeff_sism = 0.08
+        ag_sisma = 0.10
     else:
-        coeff_sism = 0.04
+        ag_sisma = 0.05
 
-    W_sism = (g_cop_stima + 0.2 * q_sk) * B * L_portali + 0.35 * 0.5 * 2.0 * (B + L_portali) * H_g
-    F_sisma_Ed = coeff_sism * W_sism
+    q_sk = float(dati.get("qsk", 1.50))
+    peso_cop = 0.65 + float(dati.get("carico_aggiuntivo", 0.0)) + 0.20 * q_sk
+    cat_strutt = str(dati.get("categoria_struttura", "Legno Lamellare GL24c"))
+    sez_diag = "Tirante Acciaio Ø24 S275" if "Acciaio" in cat_strutt else "Tirante Acciaio Ø20 S275"
 
-    F_Ed_long = max(F_vento_Ed + F_imp_Ed, F_sisma_Ed)
+    res = calcola_posizione_controventi_dettagliata(
+        n_campate=n,
+        interasse_telai=interasse_medio,
+        luce_totale=B,
+        h_gronda_sx=H_g_sx,
+        h_gronda_dx=H_g_dx,
+        h_colmo=H_c,
+        materiale_struttura=cat_strutt,
+        q_vento_kpa=q_vento,
+        ag_sisma_g=ag_sisma,
+        peso_copertura_kpa=peso_cop,
+        sezione_diagonale=sez_diag,
+        luci_campate=luci,
+    )
+    dati["dettagli_controventi"] = res
+    criterio_full = (
+        f"{res['criterio_testo']} | Azione dom.: {res['azione_dominante']}, "
+        f"η = {res['rapporto_sfruttamento']:.2f}"
+    )
+    return (
+        res["indici_campate_controventate"],
+        res["taglio_progetto_kn"],
+        res["capacita_singola_campata_kn"],
+        criterio_full,
+    )
 
-    # 2. Resistenza a taglio di 1 campata controventata industriale completa (2 pareti con tiranti/diagonali + falda)
-    cat_strutt = str(dati.get('categoria_struttura', ''))
-    V_Rd_campata = 280.0 if "Acciaio" in cat_strutt else 180.0  # kN totali per campata controventata (90-140 kN/parete)
 
-    n_forza = max(1, math.ceil(F_Ed_long / V_Rd_campata))
-    # Passo massimo tra campate controventate per limitare la lunghezza libera d'inflessione degli arcarecci puntoni (~25 m)
-    n_passo = max(1, math.ceil(L_portali / 25.0))
-
-    if n == 1:
-        n_req = 1
-    elif L_portali <= 12.0 and n_forza == 1:
-        n_req = 1
-    else:
-        n_req = min(n, max(2, n_forza, n_passo))
-
-    # Punteggio geometrico di ogni campata in base all'angolo ottimale della diagonale (45° ideale)
-    def _score_campata(idx_c):
-        ang = math.degrees(math.atan2(H_g, max(0.5, luci[idx_c])))
-        penalita_angolo = abs(ang - 45.0)
-        if ang < 25.0 or ang > 68.0:
-            penalita_angolo += 40.0
-        return -penalita_angolo
-
-    y_centri = []
-    curr = 0.0
-    for lc in luci:
-        y_centri.append(curr + 0.5 * lc)
-        curr += lc
-
-    indici_scelti = []
-    criterio_testo = ""
-
-    if n_req == 1:
-        mid_L = 0.5 * L_portali
-        best_i = min(range(n), key=lambda i: abs(y_centri[i] - mid_L) - 0.15 * _score_campata(i))
-        indici_scelti = [best_i]
-        criterio_testo = f"1 campata centrale (F_Ed,long={F_Ed_long:.1f} kN <= V_Rd={V_Rd_campata:.0f} kN; L={L_portali:.1f}m <= 12m)"
-
-    elif n_req == 2:
-        if L_portali > 32.0 and n >= 4:
-            # Edificio lungo: rientra di 1 campata dalle testate per svincolare la dilatazione termica
-            i_sx = 1
-            i_dx = n - 2
-            indici_scelti = sorted(list({i_sx, i_dx}))
-            criterio_testo = f"2 campate interne simmetriche per svincolo dilatazione termica (L={L_portali:.1f}m > 32m; F_Ed,long={F_Ed_long:.1f} kN)"
-        else:
-            # Edificio corto/medio: campate di estremità per massima rigidezza torsionale
-            cand_sx = [0, 1] if n >= 3 else [0]
-            cand_dx = [n - 1, n - 2] if n >= 3 else [n - 1]
-            i_sx = 0 if _score_campata(0) >= _score_campata(cand_sx[-1]) - 15.0 else cand_sx[-1]
-            i_dx = (n - 1) if _score_campata(n - 1) >= _score_campata(cand_dx[-1]) - 15.0 else cand_dx[-1]
-            if i_sx == i_dx:
-                i_sx, i_dx = 0, n - 1
-            indici_scelti = sorted(list({i_sx, i_dx}))
-            criterio_testo = f"2 campate alle estremità per massima rigidezza torsionale (F_Ed,long={F_Ed_long:.1f} kN; L={L_portali:.1f}m)"
-
-    else:
-        margin = luci[0] if (L_portali > 36.0 and n >= n_req + 2) else 0.0
-        L_eff = max(1.0, L_portali - 2.0 * margin)
-        scelti = set()
-        for k_z in range(n_req):
-            y_target = margin + L_eff * (k_z + 0.5) / n_req
-            candidati = [i for i in range(n) if i not in scelti]
-            if candidati:
-                best_k = min(candidati, key=lambda i: abs(y_centri[i] - y_target) - 0.10 * _score_campata(i))
-                scelti.add(best_k)
-        indici_scelti = sorted(list(scelti))
-        criterio_testo = f"{len(indici_scelti)} campate distribuite (F_Ed,long={F_Ed_long:.1f} kN, n_forza={n_forza}, n_passo={n_passo})"
-
-    return indici_scelti, F_Ed_long, V_Rd_campata, criterio_testo
 # --- INIZIO APPLICAZIONE STREAMLIT ---
 
 st.set_page_config(page_title="Predimensionamento Strutturale NTC 2018", layout="wide")
@@ -4466,14 +4728,13 @@ with tab_principale:
                 with st.spinner('Estrazione coordinate ed esecuzione calcolo deterministico NTC 2018...'):
                     dati = esegui_calcolo_deterministico(dati_base)
                     dati.update(dati_base)
+                    indici_contr_calc, f_ed_long_calc, v_rd_contr_calc, motivo_contr_calc = calcola_posizione_controventi(dati)
+                    dati['campate_controventi_indici'] = indici_contr_calc
+                    dati['motivo_controventi'] = motivo_contr_calc
                     dati['distinta'] = calcola_distinta_elementi(dati)
                     dati['logistica'] = calcola_logistica_trasporti(dati, dati['distinta'])
                     st.session_state['dati_ultimi'] = dati
                     st.success("Calcolo strutturale e piano logistico completati con successo!")
-                    indici_contr_calc, f_ed_long_calc, v_rd_contr_calc, motivo_contr_calc = calcola_posizione_controventi(dati)
-                    dati['campate_controventi_indici'] = indici_contr_calc
-                    dati['motivo_controventi'] = motivo_contr_calc
-                    st.session_state['dati_ultimi'] = dati
                     campate_leggibili = ", ".join(f"Campata {i + 1}" for i in indici_contr_calc)
                     st.info(
                     f"🛡️ **Stabilizzazione Longitudinale Calcolata ({len(indici_contr_calc)} campate controventate: {campate_leggibili}):**  \n"
@@ -4513,6 +4774,9 @@ with tab_principale:
                             dati.update(dati_base)
                             risultati_strutturali = esegui_calcolo_deterministico(dati)
                             dati.update(risultati_strutturali)
+                            indici_contr_ai, _, _, motivo_contr_ai = calcola_posizione_controventi(dati)
+                            dati['campate_controventi_indici'] = indici_contr_ai
+                            dati['motivo_controventi'] = motivo_contr_ai
                             dati['distinta'] = calcola_distinta_elementi(dati)
                             dati['logistica'] = calcola_logistica_trasporti(dati, dati['distinta'])
                             st.session_state['dati_ultimi'] = dati
