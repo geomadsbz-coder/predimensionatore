@@ -95,8 +95,8 @@ def azzera_dati(modulo="tutto"):
             "classe_fuoco_ui", "classe_servizio_ui",
             "testo_commerciale", "note_progetto_ui"
         ),
-        "xlam": ("xlam_", "_xlam", "_xlam_ui"),
-        "pf": ("pf_", "_pf", "_pf_ui", "interasse_travetti_ui", "classe_legno_pf_ui", "carichi_g2_pf", "q_k_pf", "qs_k_pf", "chk_acc_pf", "tipo_ost_pf", "h_ost_pf"),
+        "xlam": ("xlam_", "_xlam", "_xlam_ui", "cat_uso_xlam_ui", "carichi_g2_xlam", "q_k_xlam", "qs_k_xlam", "chk_acc_xlam", "tipo_ost_xlam", "h_ost_xlam"),
+        "pf": ("pf_", "_pf", "_pf_ui", "cat_uso_pf_ui", "interasse_travetti_ui", "classe_legno_pf_ui", "carichi_g2_pf", "q_k_pf", "qs_k_pf", "chk_acc_pf", "tipo_ost_pf", "h_ost_pf"),
         "travi": ("trave_", "travi_", "_trave", "_travi", "_tr", "_tr_ui", "num_campate_tr", "campata_tr_"),
         "carport": ("cp_", "carport_", "_cp", "_cp_ui", "tipo_terreno_ui"),
     }
@@ -2800,6 +2800,202 @@ def genera_modello_3d(dati):
         legend=dict(itemsizing="constant")
     )
     return fig
+# ==============================================================================
+# TABELLA 3.1.II & TABELLA 2.5.I - NTC 2018 (D.M. 17/01/2018)
+# Sovraccarichi d'esercizio e coefficienti di combinazione per categorie d'uso
+# ==============================================================================
+TABELLA_3_1_II_NTC2018 = [
+    {
+        "codice": "Cat. A1",
+        "label": "Cat. A1 — Ambienti ad uso residenziale (abitazioni, camere d'albergo, degenze) [2,00 kN/m²]",
+        "descrizione": "Aree per attività domestiche e residenziali (abitazioni, camere d'albergo, stanze di degenza ospedali)",
+        "qk": 2.00, "Qk_conc": 2.00, "Hk_lin": 1.00,
+        "psi0": 0.70, "psi1": 0.50, "psi2": 0.30,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. A - Ambienti ad uso residenziale)"
+    },
+    {
+        "codice": "Cat. A2",
+        "label": "Cat. A2 — Scale comuni, balconi, ballatoi (Cat. A) [4,00 kN/m²]",
+        "descrizione": "Scale comuni, balconi, ballatoi in edifici ad uso residenziale (Cat. A)",
+        "qk": 4.00, "Qk_conc": 2.00, "Hk_lin": 1.00,
+        "psi0": 0.70, "psi1": 0.50, "psi2": 0.30,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. A - Scale, balconi, ballatoi)"
+    },
+    {
+        "codice": "Cat. B1",
+        "label": "Cat. B1 — Uffici non aperti al pubblico [2,00 kN/m²]",
+        "descrizione": "Uffici non aperti al pubblico",
+        "qk": 2.00, "Qk_conc": 2.00, "Hk_lin": 1.00,
+        "psi0": 0.70, "psi1": 0.50, "psi2": 0.30,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. B - Uffici)"
+    },
+    {
+        "codice": "Cat. B2",
+        "label": "Cat. B2 — Uffici aperti al pubblico [3,00 kN/m²]",
+        "descrizione": "Uffici aperti al pubblico",
+        "qk": 3.00, "Qk_conc": 2.00, "Hk_lin": 1.00,
+        "psi0": 0.70, "psi1": 0.50, "psi2": 0.30,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. B - Uffici aperti al pubblico)"
+    },
+    {
+        "codice": "Cat. B3",
+        "label": "Cat. B3 — Scale comuni, balconi e ballatoi (Cat. B) [4,00 kN/m²]",
+        "descrizione": "Scale comuni, balconi e ballatoi in edifici ad uffici (Cat. B)",
+        "qk": 4.00, "Qk_conc": 2.00, "Hk_lin": 1.50,
+        "psi0": 0.70, "psi1": 0.50, "psi2": 0.30,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. B - Scale, balconi, ballatoi)"
+    },
+    {
+        "codice": "Cat. C1",
+        "label": "Cat. C1 — Ospedali, ristoranti, caffè, banche, scuole [3,00 kN/m²]",
+        "descrizione": "Ambienti suscettibili di affollamento: ospedali, ristoranti, caffè, banche, scuole",
+        "qk": 3.00, "Qk_conc": 3.00, "Hk_lin": 1.50,
+        "psi0": 0.70, "psi1": 0.70, "psi2": 0.60,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. C - Ambienti suscettibili di affollamento)"
+    },
+    {
+        "codice": "Cat. C2",
+        "label": "Cat. C2 — Balconi/scale Cat. C, sale convegni, cinema, teatri, chiese, tribune fisse [4,00 kN/m²]",
+        "descrizione": "Balconi, ballatoi e scale comuni (Cat. C1/C3/C4), sale convegni, cinema, teatri, chiese, tribune con posti fissi",
+        "qk": 4.00, "Qk_conc": 4.00, "Hk_lin": 2.00,
+        "psi0": 0.70, "psi1": 0.70, "psi2": 0.60,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. C2)"
+    },
+    {
+        "codice": "Cat. C3",
+        "label": "Cat. C3 — Ambienti privi di ostacoli (musei, sale esposizioni, stazioni, aeroporti) [5,00 kN/m²]",
+        "descrizione": "Ambienti privi di ostacoli al movimento delle persone (musei, sale per esposizioni, stazioni ferroviarie, aeroporti, sale da ballo, palestre, tribune libere, edifici per eventi pubblici)",
+        "qk": 5.00, "Qk_conc": 5.00, "Hk_lin": 3.00,
+        "psi0": 0.70, "psi1": 0.70, "psi2": 0.60,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. C3)"
+    },
+    {
+        "codice": "Cat. C4",
+        "label": "Cat. C4 — Aree con attività fisiche (sale da ballo, palestre, palcoscenici) [5,00 kN/m²]",
+        "descrizione": "Aree con possibile svolgimento di attività fisiche (sale da ballo, palestre, palcoscenici)",
+        "qk": 5.00, "Qk_conc": 5.00, "Hk_lin": 3.00,
+        "psi0": 0.70, "psi1": 0.70, "psi2": 0.60,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. C4)"
+    },
+    {
+        "codice": "Cat. C5",
+        "label": "Cat. C5 — Grandi affollamenti (edifici eventi pubblici, concerti, palazzetti sport) [5,00 kN/m²]",
+        "descrizione": "Aree suscettibili di grandi affollamenti (edifici per eventi pubblici, sale da concerto, palazzetti per lo sport e relative tribune, gradinate e piattaforme ferroviarie)",
+        "qk": 5.00, "Qk_conc": 5.00, "Hk_lin": 3.00,
+        "psi0": 0.70, "psi1": 0.70, "psi2": 0.60,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. C5)"
+    },
+    {
+        "codice": "Cat. D1",
+        "label": "Cat. D1 — Ambienti ad uso commerciale: negozi [4,00 kN/m²]",
+        "descrizione": "Ambienti ad uso commerciale: negozi",
+        "qk": 4.00, "Qk_conc": 4.00, "Hk_lin": 2.00,
+        "psi0": 0.70, "psi1": 0.70, "psi2": 0.60,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. D1)"
+    },
+    {
+        "codice": "Cat. D2",
+        "label": "Cat. D2 — Centri commerciali, mercati, grandi magazzini, librerie [5,00 kN/m²]",
+        "descrizione": "Centri commerciali, mercati, grandi magazzini, librerie",
+        "qk": 5.00, "Qk_conc": 5.00, "Hk_lin": 2.00,
+        "psi0": 0.70, "psi1": 0.70, "psi2": 0.60,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. D2)"
+    },
+    {
+        "codice": "Cat. E1",
+        "label": "Cat. E1 — Biblioteche, archivi, magazzini e ambienti ad uso industriale (min. normativo) [6,00 kN/m²]",
+        "descrizione": "Biblioteche, archivi, magazzini e ambienti ad uso industriale (valore minimo normativo)",
+        "qk": 6.00, "Qk_conc": 7.00, "Hk_lin": 1.00,
+        "psi0": 1.00, "psi1": 0.90, "psi2": 0.80,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. E1 - min. 6,00 kN/m²)"
+    },
+    {
+        "codice": "Cat. E2",
+        "label": "Cat. E2 — Ambienti ad uso industriale (valore specifico da valutare, min. 6,00 kN/m²) [≥ 6,00 kN/m²]",
+        "descrizione": "Ambienti ad uso industriale (valore da determinarsi caso per caso, non inferiore a 6,00 kN/m²)",
+        "qk": 6.00, "Qk_conc": 10.00, "Hk_lin": 1.00,
+        "psi0": 1.00, "psi1": 0.90, "psi2": 0.80,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. E2 - valore minimo 6,00 kN/m², adeguare al carico reale)"
+    },
+    {
+        "codice": "Cat. F",
+        "label": "Cat. F — Rimesse e aree traffico/sosta veicoli leggeri (peso ≤ 30 kN) [2,50 kN/m²]",
+        "descrizione": "Rimesse, aree per traffico, parcheggio e sosta di veicoli leggeri (peso a pieno carico fino a 30 kN)",
+        "qk": 2.50, "Qk_conc": 10.00, "Hk_lin": 1.00,
+        "psi0": 0.70, "psi1": 0.70, "psi2": 0.60,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. F - veicoli ≤ 30 kN)"
+    },
+    {
+        "codice": "Cat. G",
+        "label": "Cat. G — Aree traffico e parcheggio veicoli pesanti (peso > 30 kN, da valutare) [≥ 5,00 kN/m²]",
+        "descrizione": "Aree per traffico e parcheggio di veicoli pesanti (peso a pieno carico superiore a 30 kN, es. mezzi di soccorso)",
+        "qk": 5.00, "Qk_conc": 50.00, "Hk_lin": 1.00,
+        "psi0": 0.70, "psi1": 0.50, "psi2": 0.30,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. G - valutare caso per caso in base al mezzo)"
+    },
+    {
+        "codice": "Cat. H1",
+        "label": "Cat. H1 — Coperture e sottotetti accessibili per sola manutenzione e riparazione [0,50 kN/m²]",
+        "descrizione": "Coperture e sottotetti accessibili per sola manutenzione e riparazione (inclinazione ≤ 20°)",
+        "qk": 0.50, "Qk_conc": 1.20, "Hk_lin": 1.00,
+        "psi0": 0.00, "psi1": 0.00, "psi2": 0.00,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. H1 - sola manutenzione, non cumulabile con neve max)"
+    },
+    {
+        "codice": "Cat. H2",
+        "label": "Cat. H2 — Sottotetti non praticabili (per i soli carichi di manutenzione) [0,50 kN/m²]",
+        "descrizione": "Sottotetti non praticabili (per i soli carichi di manutenzione)",
+        "qk": 0.50, "Qk_conc": 1.20, "Hk_lin": 1.00,
+        "psi0": 0.00, "psi1": 0.00, "psi2": 0.00,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. H2 - sottotetti non praticabili)"
+    },
+    {
+        "codice": "Cat. I",
+        "label": "Cat. I — Coperture praticabili (secondo categoria d'uso di appartenenza) [2,00 kN/m²]",
+        "descrizione": "Coperture praticabili (carico della categoria d'uso di appartenenza, es. A1 = 2,00 kN/m² o C2 = 4,00 kN/m²)",
+        "qk": 2.00, "Qk_conc": 2.00, "Hk_lin": 1.00,
+        "psi0": 0.70, "psi1": 0.50, "psi2": 0.30,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. I - adeguare qk e psi alla destinazione d'uso)"
+    },
+    {
+        "codice": "Cat. K",
+        "label": "Cat. K — Coperture per usi speciali (impianti, eliporti, ecc. - da valutare) [2,00 kN/m²]",
+        "descrizione": "Coperture per usi speciali, quali impianti, eliporti, ecc. (valori da determinarsi caso per caso)",
+        "qk": 2.00, "Qk_conc": 2.00, "Hk_lin": 1.00,
+        "psi0": 0.70, "psi1": 0.50, "psi2": 0.30,
+        "note": "Tab. 3.1.II & Tab. 2.5.I NTC 2018 (Cat. K - usi speciali da valutare caso per caso)"
+    },
+    {
+        "codice": "Personalizzato",
+        "label": "Personalizzato — Valore sovraccarico qk definito manualmente",
+        "descrizione": "Sovraccarico d'esercizio personalizzato dall'utente",
+        "qk": 2.00, "Qk_conc": 2.00, "Hk_lin": 1.00,
+        "psi0": 0.70, "psi1": 0.50, "psi2": 0.30,
+        "note": "Valore manuale personalizzato (verificare coerenza con Tab. 3.1.II e Tab. 2.5.I NTC 2018)"
+    },
+]
+
+MAPPA_CAT_USO_NTC2018 = {item["label"]: item for item in TABELLA_3_1_II_NTC2018}
+OPZIONI_CAT_USO_NTC2018 = [item["label"] for item in TABELLA_3_1_II_NTC2018]
+
+
+def get_parametri_categoria_uso_ntc2018(label_scelta: str) -> Dict:
+    """Restituisce i parametri normativi NTC 2018 (Tab. 3.1.II e Tab. 2.5.I) per la categoria d'uso selezionata."""
+    return MAPPA_CAT_USO_NTC2018.get(label_scelta, TABELLA_3_1_II_NTC2018[0])
+
+
+def _on_change_cat_uso_xlam():
+    scelta = st.session_state.get("cat_uso_xlam_ui", OPZIONI_CAT_USO_NTC2018[0])
+    info_cat = get_parametri_categoria_uso_ntc2018(scelta)
+    st.session_state["q_k_xlam"] = float(info_cat["qk"])
+
+
+def _on_change_cat_uso_pf():
+    scelta = st.session_state.get("cat_uso_pf_ui", OPZIONI_CAT_USO_NTC2018[0])
+    info_cat = get_parametri_categoria_uso_ntc2018(scelta)
+    st.session_state["q_k_pf"] = float(info_cat["qk"])
+
+
 def calcola_proprieta_efficaci_xlam(strati, orientamento, def_fuoco=0):
     strati_eff = list(strati)
     rimosso = def_fuoco
@@ -2952,8 +3148,13 @@ def genera_word_xlam(dati):
     if dati.get('sbalzo_sx', 0.0) > 0 or dati.get('sbalzo_dx', 0.0) > 0:
         sbalzi_txt = f" | Sbalzo sx: {dati.get('sbalzo_sx', 0.0):.2f} m | Sbalzo dx: {dati.get('sbalzo_dx', 0.0):.2f} m"
     doc.add_paragraph(f"Luce campata principale: {dati['luce']} m{sbalzi_txt}")
+    doc.add_paragraph(f"Categoria d'uso (Tab. 3.1.II NTC 2018): {dati.get('cat_uso_label', 'Cat. A1 — Ambienti ad uso residenziale [2,00 kN/m²]')}")
     doc.add_paragraph(f"Carichi permanenti portati (G2): {dati['g2_tot']:.2f} kN/m²")
-    doc.add_paragraph(f"Sovraccarico accidentale (Qk): {dati['qk']} kN/m²")
+    doc.add_paragraph(
+        f"Sovraccarico d'esercizio distribuito (qk): {dati['qk']:.2f} kN/m² "
+        f"(Rif. Tab. 3.1.II: Qk conc. = {dati.get('Qk_conc', 2.0):.2f} kN, Hk lin. = {dati.get('Hk_lin', 1.0):.2f} kN/m | "
+        f"Tab. 2.5.I: ψ0 = {dati.get('psi0', 0.70):.2f}, ψ1 = {dati.get('psi1', 0.50):.2f}, ψ2 = {dati.get('psi2', 0.30):.2f})"
+    )
     doc.add_paragraph(f"Carico neve al suolo (qsk): {dati['qsk']} kN/m²")
     if dati['accumulo_attivo']:
         doc.add_paragraph(f"Accumulo neve considerato: Tipo ostacolo {dati['tipo_ost']} (h = {dati['h_ost']} m) -> μ = {dati['mu_calc']:.2f}, q_s = {dati['neve_fin']:.2f} kN/m²")
@@ -3824,7 +4025,12 @@ def genera_word_platform_frame(dpf):
         f"Permanenti portati (G2): {dpf['g2_tot']:.2f} kN/m²"
     )
     doc.add_paragraph(
-        f"Sovraccarico d'esercizio (Qk): {dpf['qk']:.2f} kN/m² | "
+        f"Categoria d'uso (Tab. 3.1.II NTC 2018): {dpf.get('cat_uso_label', 'Cat. A1 — Ambienti ad uso residenziale [2,00 kN/m²]')}"
+    )
+    doc.add_paragraph(
+        f"Sovraccarico d'esercizio distribuito (qk): {dpf['qk']:.2f} kN/m² "
+        f"(Rif. Tab. 3.1.II: Qk conc. = {dpf.get('Qk_conc', 2.0):.2f} kN, Hk lin. = {dpf.get('Hk_lin', 1.0):.2f} kN/m | "
+        f"Tab. 2.5.I: ψ0 = {dpf.get('psi0', 0.70):.2f}, ψ1 = {dpf.get('psi1', 0.50):.2f}, ψ2 = {dpf.get('psi2', 0.30):.2f}) | "
         f"Carico neve considerato (qs): {dpf['neve_fin']:.2f} kN/m²"
     )
 
@@ -5068,7 +5274,7 @@ with tab_xlam:
         exact_keys=(
             "maps_url_xlam", "comune_xlam", "quota_xlam_ui", "nome_solaio_xlam_ui",
             "luce_xlam_ui", "sbalzo_sx_xlam_ui", "sbalzo_dx_xlam_ui",
-            "carichi_g2_xlam", "q_k_xlam", "qs_k_xlam",
+            "carichi_g2_xlam", "cat_uso_xlam_ui", "q_k_xlam", "qs_k_xlam",
             "chk_acc_xlam", "tipo_ost_xlam", "h_ost_xlam",
             "limite_w_inst_ui", "limite_w_netfin_ui", "limite_w_fin_ui",
             "xlam_fuoco", "xlam_ultimi", "xlam_storico"
@@ -5108,12 +5314,46 @@ with tab_xlam:
     
     df_g2 = st.data_editor(st.session_state['carichi_g2_xlam'], num_rows="dynamic", use_container_width=True, key="xlam_g2_editor")
     
-    st.markdown("#### Sovraccarichi Variabili (Lascia 0.0 sul Neve per calcolo automatico da Maps)")
+    st.markdown("#### Categoria d'Uso e Sovraccarichi Variabili (NTC 2018 — Tabella 3.1.II & Tabella 2.5.I)")
+    cat_uso_xlam_sel = st.selectbox(
+        "Categoria d'uso della costruzione (Tabella 3.1.II — NTC 2018 § 3.1.4)",
+        options=OPZIONI_CAT_USO_NTC2018,
+        index=0,
+        key="cat_uso_xlam_ui",
+        on_change=_on_change_cat_uso_xlam
+    )
+    info_cat_xlam = get_parametri_categoria_uso_ntc2018(cat_uso_xlam_sel)
+    if "q_k_xlam" not in st.session_state:
+        st.session_state["q_k_xlam"] = float(info_cat_xlam["qk"])
+
     col_qx1, col_qx2 = st.columns(2)
     with col_qx1:
-        q_k_xlam = st.number_input("Sovraccarico Accidentale - Qk (kN/m²)", min_value=0.0, value=2.0, step=0.5, key="q_k_xlam")
+        q_k_xlam = st.number_input(
+            "Sovraccarico d'esercizio distribuito - qk (kN/m²)",
+            min_value=0.0,
+            step=0.25,
+            key="q_k_xlam",
+            help="Valore impostato automaticamente dalla Tabella 3.1.II NTC 2018 (modificabile manualmente per casi specifici)."
+        )
     with col_qx2:
-        qs_k_xlam = st.number_input("Carico Neve al suolo - qsk manuale (kN/m²)", min_value=0.0, value=0.0, step=0.1, key="qs_k_xlam")
+        qs_k_xlam = st.number_input(
+            "Carico Neve al suolo - qsk manuale (kN/m²)",
+            min_value=0.0,
+            value=0.0,
+            step=0.1,
+            key="qs_k_xlam",
+            help="Lascia 0.0 per calcolo automatico da località e quota altimetrica (NTC 2018 § 3.4.2)."
+        )
+
+    st.caption(
+        f"📘 **{info_cat_xlam['note']}** | Carico tabellare $q_k$ = **{info_cat_xlam['qk']:.2f} kN/m²** | "
+        f"Carico concentrato $Q_k$ = **{info_cat_xlam['Qk_conc']:.2f} kN** | "
+        f"Carico orizzontale $H_k$ = **{info_cat_xlam['Hk_lin']:.2f} kN/m** | "
+        f"Coeff. combinazione (Tab. 2.5.I): $\psi_0 = {info_cat_xlam['psi0']:.2f}$, "
+        f"$\psi_1 = {info_cat_xlam['psi1']:.2f}$, $\psi_2 = {info_cat_xlam['psi2']:.2f}$"
+    )
+    if abs(float(q_k_xlam) - float(info_cat_xlam["qk"])) > 1e-3 and info_cat_xlam["codice"] != "Personalizzato":
+        st.info(f"ℹ️ Valore manuale $q_k$ = **{q_k_xlam:.2f} kN/m²** applicato (valore tabellare {info_cat_xlam['codice']}: {info_cat_xlam['qk']:.2f} kN/m²).")
 
     st.markdown("#### ❄️ Accumulo Neve (Copertura - NTC 2018)")
     accumulo_xlam_attivo = st.checkbox("Considera Accumulo Neve", key="chk_acc_xlam")
@@ -5171,6 +5411,13 @@ with tab_xlam:
         elif classe_fuoco_xlam == "R 60": d_ef = 60 * 0.65 + 7.0
         elif classe_fuoco_xlam == "R 90": d_ef = 90 * 0.65 + 7.0
 
+        psi0_q_xlam = float(info_cat_xlam["psi0"])
+        psi1_q_xlam = float(info_cat_xlam["psi1"])
+        psi2_q_xlam = float(info_cat_xlam["psi2"])
+        # Coefficienti di combinazione neve (Tabella 2.5.I NTC 2018 in funzione dell'altitudine)
+        psi0_neve_xlam = 0.70 if alt_xlam > 1000.0 else 0.50
+        psi2_neve_xlam = 0.20 if alt_xlam > 1000.0 else 0.00
+
         L = luce_xlam_ui
         L_sx = sbalzo_sx_xlam_ui
         L_dx = sbalzo_dx_xlam_ui
@@ -5184,7 +5431,10 @@ with tab_xlam:
             peso_proprio_g1 = (pannello["spessore"] / 1000.0) * 5.0  
             
             q_min_slu = 1.0 * (peso_proprio_g1 + g2_totale)
-            q_slu = 1.3 * (peso_proprio_g1 + g2_totale) + 1.5 * q_k_xlam + 1.5 * 0.5 * carico_neve_finale
+            # Inviluppo combinazioni SLU NTC 2018 § 2.5.3 (Q_esercizio dominante vs Neve dominante)
+            q_slu_1 = 1.3 * (peso_proprio_g1 + g2_totale) + 1.5 * q_k_xlam + 1.5 * psi0_neve_xlam * carico_neve_finale
+            q_slu_2 = 1.3 * (peso_proprio_g1 + g2_totale) + 1.5 * carico_neve_finale + 1.5 * psi0_q_xlam * q_k_xlam
+            q_slu = max(q_slu_1, q_slu_2)
             
             # Momenti SLU (inviluppo campata + appoggi sbalzi)
             M_A = (q_slu * L_sx**2) / 2.0
@@ -5203,15 +5453,18 @@ with tab_xlam:
             sigma_m = M_ed / W_eff if W_eff > 0 else 999.0
             check_slu = sigma_m <= f_md
             
-            # Frecce SLE (campata centrale ed estremità sbalzi)
+            # Frecce SLE (campata centrale ed estremità sbalzi) con psi2 da Tabella 2.5.I NTC 2018
             q_G = (peso_proprio_g1 + g2_totale) / 1000.0
-            q_Q = (q_k_xlam + carico_neve_finale) / 1000.0
+            q_Q_es = q_k_xlam / 1000.0
+            q_Q_nv = carico_neve_finale / 1000.0
+            q_Q = q_Q_es + q_Q_nv
             EI = E_mean * I_eff
             
             w_camp_G = max(0.0, (5.0 * q_G * L_mm**4) / (384.0 * EI) - (q_G * (L_sx_mm**2 + L_dx_mm**2) * L_mm**2) / (32.0 * EI))
-            w_camp_Q = (5.0 * q_Q * L_mm**4) / (384.0 * EI)
-            w_camp_inst = w_camp_G + w_camp_Q
-            w_camp_fin = w_camp_G * (1.0 + k_def) + w_camp_Q * (1.0 + 0.3 * k_def)
+            w_camp_Q_es = (5.0 * q_Q_es * L_mm**4) / (384.0 * EI)
+            w_camp_Q_nv = (5.0 * q_Q_nv * L_mm**4) / (384.0 * EI)
+            w_camp_inst = w_camp_G + w_camp_Q_es + w_camp_Q_nv
+            w_camp_fin = w_camp_G * (1.0 + k_def) + w_camp_Q_es * (1.0 + psi2_q_xlam * k_def) + w_camp_Q_nv * (1.0 + psi2_neve_xlam * k_def)
             
             lim_camp_inst = L_mm / limite_w_inst_ui
             lim_camp_fin = L_mm / limite_w_fin_ui
@@ -5224,9 +5477,10 @@ with tab_xlam:
             lim_sx_fin_mm = (2.0 * L_sx_mm / limite_w_fin_ui) if L_sx > 0 else 0.0
             if L_sx > 0:
                 w_sx_G = max(0.0, (q_G * L_sx_mm**4) / (8.0 * EI) + (q_G * L_sx_mm**3 * L_mm) / (6.0 * EI) - (q_G * L_mm**3 * L_sx_mm) / (24.0 * EI) - (q_G * L_dx_mm**2 * L_mm * L_sx_mm) / (12.0 * EI))
-                w_sx_Q = (q_Q * L_sx_mm**3 * (3.0 * L_sx_mm + 4.0 * L_mm)) / (24.0 * EI)
-                w_sx_inst = w_sx_G + w_sx_Q
-                w_sx_fin = w_sx_G * (1.0 + k_def) + w_sx_Q * (1.0 + 0.3 * k_def)
+                w_sx_Q_es = (q_Q_es * L_sx_mm**3 * (3.0 * L_sx_mm + 4.0 * L_mm)) / (24.0 * EI)
+                w_sx_Q_nv = (q_Q_nv * L_sx_mm**3 * (3.0 * L_sx_mm + 4.0 * L_mm)) / (24.0 * EI)
+                w_sx_inst = w_sx_G + w_sx_Q_es + w_sx_Q_nv
+                w_sx_fin = w_sx_G * (1.0 + k_def) + w_sx_Q_es * (1.0 + psi2_q_xlam * k_def) + w_sx_Q_nv * (1.0 + psi2_neve_xlam * k_def)
                 check_sx = (w_sx_inst <= (2.0 * L_sx_mm / limite_w_inst_ui)) and (w_sx_fin <= lim_sx_fin_mm) and (w_sx_fin <= (2.0 * L_sx_mm / limite_w_netfin_ui))
 
             check_dx = True
@@ -5235,9 +5489,10 @@ with tab_xlam:
             lim_dx_fin_mm = (2.0 * L_dx_mm / limite_w_fin_ui) if L_dx > 0 else 0.0
             if L_dx > 0:
                 w_dx_G = max(0.0, (q_G * L_dx_mm**4) / (8.0 * EI) + (q_G * L_dx_mm**3 * L_mm) / (6.0 * EI) - (q_G * L_mm**3 * L_dx_mm) / (24.0 * EI) - (q_G * L_sx_mm**2 * L_mm * L_dx_mm) / (12.0 * EI))
-                w_dx_Q = (q_Q * L_dx_mm**3 * (3.0 * L_dx_mm + 4.0 * L_mm)) / (24.0 * EI)
-                w_dx_inst = w_dx_G + w_dx_Q
-                w_dx_fin = w_dx_G * (1.0 + k_def) + w_dx_Q * (1.0 + 0.3 * k_def)
+                w_dx_Q_es = (q_Q_es * L_dx_mm**3 * (3.0 * L_dx_mm + 4.0 * L_mm)) / (24.0 * EI)
+                w_dx_Q_nv = (q_Q_nv * L_dx_mm**3 * (3.0 * L_dx_mm + 4.0 * L_mm)) / (24.0 * EI)
+                w_dx_inst = w_dx_G + w_dx_Q_es + w_dx_Q_nv
+                w_dx_fin = w_dx_G * (1.0 + k_def) + w_dx_Q_es * (1.0 + psi2_q_xlam * k_def) + w_dx_Q_nv * (1.0 + psi2_neve_xlam * k_def)
                 check_dx = (w_dx_inst <= (2.0 * L_dx_mm / limite_w_inst_ui)) and (w_dx_fin <= lim_dx_fin_mm) and (w_dx_fin <= (2.0 * L_dx_mm / limite_w_netfin_ui))
             
             check_fuoco = True
@@ -5248,7 +5503,8 @@ with tab_xlam:
                 I_eff_fi *= 1000.0
                 W_eff_fi *= 1000.0
                 
-                q_fi = 1.0 * (peso_proprio_g1 + g2_totale) + 1.0 * 0.3 * q_k_xlam
+                # Combinazione eccezionale incendio NTC 2018 § 3.6.1.3 con psi2 da Tabella 2.5.I
+                q_fi = 1.0 * (peso_proprio_g1 + g2_totale) + 1.0 * psi2_q_xlam * q_k_xlam + 1.0 * psi2_neve_xlam * carico_neve_finale
                 M_A_fi = (q_fi * L_sx**2) / 2.0
                 M_B_fi = (q_fi * L_dx**2) / 2.0
                 M_camp_fi = max(0.0, (q_fi * L**2) / 8.0 - (M_A_fi + M_B_fi) / 2.0)
@@ -5305,6 +5561,9 @@ with tab_xlam:
                 'nome_solaio': nome_completo_solaio,
                 'luogo': luogo_str_xlam, 'zona_sismica': zona_sismica_xlam,
                 'zona_vento': zona_vento_xlam, 'pressione_vento': press_vento_str_xlam,
+                'cat_uso_codice': info_cat_xlam['codice'], 'cat_uso_label': info_cat_xlam['label'],
+                'Qk_conc': info_cat_xlam['Qk_conc'], 'Hk_lin': info_cat_xlam['Hk_lin'],
+                'psi0': psi0_q_xlam, 'psi1': psi1_q_xlam, 'psi2': psi2_q_xlam,
                 'luce': L, 'sbalzo_sx': L_sx, 'sbalzo_dx': L_dx,
                 'g2_tot': g2_totale, 'qk': q_k_xlam, 'qsk': neve_base_xlam,
                 'accumulo_attivo': accumulo_xlam_attivo,
@@ -5335,6 +5594,8 @@ with tab_xlam:
         tabella_xlam = [
             {
                 "Solaio": s['nome_solaio'],
+                "Cat. Uso (Tab. 3.1.II)": s.get('cat_uso_codice', 'Cat. A1'),
+                "qk [kN/m²]": round(s['qk'], 2),
                 "Luce [m]": s['luce'],
                 "Sbalzi Sx / Dx [m]": f"{s['sbalzo_sx']:.2f} / {s['sbalzo_dx']:.2f}",
                 "Pannello XLAM": s['pannello_nome'],
@@ -5373,7 +5634,7 @@ with tab_pf:
             "maps_url_pf", "comune_pf", "quota_pf_ui", "nome_solaio_pf_ui",
             "interasse_travetti_ui", "classe_legno_pf_ui",
             "luce_pf_ui", "sbalzo_sx_pf_ui", "sbalzo_dx_pf_ui",
-            "carichi_g2_pf", "q_k_pf", "qs_k_pf",
+            "carichi_g2_pf", "cat_uso_pf_ui", "q_k_pf", "qs_k_pf",
             "chk_acc_pf", "tipo_ost_pf", "h_ost_pf",
             "limite_w_inst_pf_ui", "limite_w_netfin_pf_ui", "limite_w_fin_pf_ui",
             "pf_fuoco", "pf_ultimi", "pf_storico"
@@ -5421,12 +5682,46 @@ with tab_pf:
 
     df_g2_pf = st.data_editor(st.session_state['carichi_g2_pf'], num_rows="dynamic", use_container_width=True, key="pf_g2_editor")
 
-    st.markdown("#### Sovraccarichi Variabili (Lascia 0.0 sul Neve per calcolo automatico da Maps)")
+    st.markdown("#### Categoria d'Uso e Sovraccarichi Variabili (NTC 2018 — Tabella 3.1.II & Tabella 2.5.I)")
+    cat_uso_pf_sel = st.selectbox(
+        "Categoria d'uso della costruzione (Tabella 3.1.II — NTC 2018 § 3.1.4)",
+        options=OPZIONI_CAT_USO_NTC2018,
+        index=0,
+        key="cat_uso_pf_ui",
+        on_change=_on_change_cat_uso_pf
+    )
+    info_cat_pf = get_parametri_categoria_uso_ntc2018(cat_uso_pf_sel)
+    if "q_k_pf" not in st.session_state:
+        st.session_state["q_k_pf"] = float(info_cat_pf["qk"])
+
     col_qpf1, col_qpf2 = st.columns(2)
     with col_qpf1:
-        q_k_pf = st.number_input("Sovraccarico Accidentale - Qk (kN/m²)", min_value=0.0, value=2.0, step=0.5, key="q_k_pf")
+        q_k_pf = st.number_input(
+            "Sovraccarico d'esercizio distribuito - qk (kN/m²)",
+            min_value=0.0,
+            step=0.25,
+            key="q_k_pf",
+            help="Valore impostato automaticamente dalla Tabella 3.1.II NTC 2018 (modificabile manualmente per casi specifici)."
+        )
     with col_qpf2:
-        qs_k_pf = st.number_input("Carico Neve al suolo - qsk manuale (kN/m²)", min_value=0.0, value=0.0, step=0.1, key="qs_k_pf")
+        qs_k_pf = st.number_input(
+            "Carico Neve al suolo - qsk manuale (kN/m²)",
+            min_value=0.0,
+            value=0.0,
+            step=0.1,
+            key="qs_k_pf",
+            help="Lascia 0.0 per calcolo automatico da località e quota altimetrica (NTC 2018 § 3.4.2)."
+        )
+
+    st.caption(
+        f"📘 **{info_cat_pf['note']}** | Carico tabellare $q_k$ = **{info_cat_pf['qk']:.2f} kN/m²** | "
+        f"Carico concentrato $Q_k$ = **{info_cat_pf['Qk_conc']:.2f} kN** | "
+        f"Carico orizzontale $H_k$ = **{info_cat_pf['Hk_lin']:.2f} kN/m** | "
+        f"Coeff. combinazione (Tab. 2.5.I): $\psi_0 = {info_cat_pf['psi0']:.2f}$, "
+        f"$\psi_1 = {info_cat_pf['psi1']:.2f}$, $\psi_2 = {info_cat_pf['psi2']:.2f}$"
+    )
+    if abs(float(q_k_pf) - float(info_cat_pf["qk"])) > 1e-3 and info_cat_pf["codice"] != "Personalizzato":
+        st.info(f"ℹ️ Valore manuale $q_k$ = **{q_k_pf:.2f} kN/m²** applicato (valore tabellare {info_cat_pf['codice']}: {info_cat_pf['qk']:.2f} kN/m²).")
 
     st.markdown("#### ❄️ Accumulo Neve (Copertura - NTC 2018)")
     accumulo_pf_attivo = st.checkbox("Considera Accumulo Neve", key="chk_acc_pf")
@@ -5449,16 +5744,11 @@ with tab_pf:
     st.markdown("#### Resistenza al Fuoco")
     classe_fuoco_pf = st.selectbox("Requisito Antincendio (carbonizzazione su 3 lati: intradosso + fianchi)", ["R 0", "R 30", "R 60", "R 90"], key="pf_fuoco")
 
-    def _reset_modulo_pf():
-        for k in list(st.session_state.keys()):
-            if k in ("maps_url_pf", "comune_pf", "nome_solaio_pf_ui", "interasse_travetti_ui", "luce_pf_ui", "sbalzo_sx_pf_ui", "sbalzo_dx_pf_ui", "carichi_g2_pf", "q_k_pf", "qs_k_pf", "chk_acc_pf", "pf_ultimi", "pf_storico"):
-                del st.session_state[k]
-
     col_btn_pf_run, col_btn_pf_reset = st.columns([4, 1])
     with col_btn_pf_run:
         btn_calc_pf = st.button("Dimensiona Solaio Platform Frame", type="primary")
     with col_btn_pf_reset:
-        st.button("🔄 Reset Modulo", use_container_width=True, key="reset_pf_btn", on_click=_reset_modulo_pf)
+        st.button("🔄 Reset Modulo", use_container_width=True, key="reset_pf_btn", on_click=azzera_dati, args=("pf",))
 
     if btn_calc_pf:
         lat_pf, lon_pf, place_pf = estrai_dati_da_url_maps(maps_url_pf)
@@ -5513,6 +5803,13 @@ with tab_pf:
             {"nome": "Travetto 16x40 cm", "b": 160, "h": 400}
         ]
 
+        psi0_q_pf = float(info_cat_pf["psi0"])
+        psi1_q_pf = float(info_cat_pf["psi1"])
+        psi2_q_pf = float(info_cat_pf["psi2"])
+        # Coefficienti di combinazione neve (Tabella 2.5.I NTC 2018 in funzione dell'altitudine)
+        psi0_neve_pf = 0.70 if alt_pf > 1000.0 else 0.50
+        psi2_neve_pf = 0.20 if alt_pf > 1000.0 else 0.00
+
         L = luce_pf_ui
         L_sx = sbalzo_sx_pf_ui
         L_dx = sbalzo_dx_pf_ui
@@ -5529,7 +5826,10 @@ with tab_pf:
             peso_proprio_g1_pf = ((b_mm / 1000.0) * (h_mm / 1000.0) * peso_spec_legno) / i_t
 
             q_min_mq = 1.0 * (peso_proprio_g1_pf + g2_totale_pf)
-            q_slu_mq = 1.3 * (peso_proprio_g1_pf + g2_totale_pf) + 1.5 * q_k_pf + 1.5 * 0.5 * carico_neve_finale_pf
+            # Inviluppo combinazioni SLU NTC 2018 § 2.5.3 (Q_esercizio dominante vs Neve dominante)
+            q_slu_mq_1 = 1.3 * (peso_proprio_g1_pf + g2_totale_pf) + 1.5 * q_k_pf + 1.5 * psi0_neve_pf * carico_neve_finale_pf
+            q_slu_mq_2 = 1.3 * (peso_proprio_g1_pf + g2_totale_pf) + 1.5 * carico_neve_finale_pf + 1.5 * psi0_q_pf * q_k_pf
+            q_slu_mq = max(q_slu_mq_1, q_slu_mq_2)
 
             q_min_tr = q_min_mq * i_t
             q_slu_tr = q_slu_mq * i_t
@@ -5558,15 +5858,17 @@ with tab_pf:
             tau_d = (1.5 * V_ed_kN * 1000.0) / (b_mm * h_mm * k_cr_pf)
             check_slu = (sigma_m <= f_md_pf) and (tau_d <= f_vd_pf)
 
-            # Frecce SLE sul singolo travetto
+            # Frecce SLE sul singolo travetto con psi2 da Tabella 2.5.I NTC 2018
             q_G_tr = ((peso_proprio_g1_pf + g2_totale_pf) * i_t) / 1000.0
-            q_Q_tr = ((q_k_pf + carico_neve_finale_pf) * i_t) / 1000.0
+            q_Q_es_tr = (q_k_pf * i_t) / 1000.0
+            q_Q_nv_tr = (carico_neve_finale_pf * i_t) / 1000.0
             EI = E_mean_pf * I_y
 
             w_camp_G = max(0.0, (5.0 * q_G_tr * L_mm**4) / (384.0 * EI) - (q_G_tr * (L_sx_mm**2 + L_dx_mm**2) * L_mm**2) / (32.0 * EI))
-            w_camp_Q = (5.0 * q_Q_tr * L_mm**4) / (384.0 * EI)
-            w_camp_inst = w_camp_G + w_camp_Q
-            w_camp_fin = w_camp_G * (1.0 + k_def_pf) + w_camp_Q * (1.0 + 0.3 * k_def_pf)
+            w_camp_Q_es = (5.0 * q_Q_es_tr * L_mm**4) / (384.0 * EI)
+            w_camp_Q_nv = (5.0 * q_Q_nv_tr * L_mm**4) / (384.0 * EI)
+            w_camp_inst = w_camp_G + w_camp_Q_es + w_camp_Q_nv
+            w_camp_fin = w_camp_G * (1.0 + k_def_pf) + w_camp_Q_es * (1.0 + psi2_q_pf * k_def_pf) + w_camp_Q_nv * (1.0 + psi2_neve_pf * k_def_pf)
 
             lim_camp_inst = L_mm / limite_w_inst_pf_ui
             lim_camp_fin = L_mm / limite_w_fin_pf_ui
@@ -5578,9 +5880,10 @@ with tab_pf:
             lim_sx_fin_mm = (2.0 * L_sx_mm / limite_w_fin_pf_ui) if L_sx > 0 else 0.0
             if L_sx > 0:
                 w_sx_G = max(0.0, (q_G_tr * L_sx_mm**4) / (8.0 * EI) + (q_G_tr * L_sx_mm**3 * L_mm) / (6.0 * EI) - (q_G_tr * L_mm**3 * L_sx_mm) / (24.0 * EI) - (q_G_tr * L_dx_mm**2 * L_mm * L_sx_mm) / (12.0 * EI))
-                w_sx_Q = (q_Q_tr * L_sx_mm**3 * (3.0 * L_sx_mm + 4.0 * L_mm)) / (24.0 * EI)
-                w_sx_inst = w_sx_G + w_sx_Q
-                w_sx_fin = w_sx_G * (1.0 + k_def_pf) + w_sx_Q * (1.0 + 0.3 * k_def_pf)
+                w_sx_Q_es = (q_Q_es_tr * L_sx_mm**3 * (3.0 * L_sx_mm + 4.0 * L_mm)) / (24.0 * EI)
+                w_sx_Q_nv = (q_Q_nv_tr * L_sx_mm**3 * (3.0 * L_sx_mm + 4.0 * L_mm)) / (24.0 * EI)
+                w_sx_inst = w_sx_G + w_sx_Q_es + w_sx_Q_nv
+                w_sx_fin = w_sx_G * (1.0 + k_def_pf) + w_sx_Q_es * (1.0 + psi2_q_pf * k_def_pf) + w_sx_Q_nv * (1.0 + psi2_neve_pf * k_def_pf)
                 check_sx = (w_sx_inst <= (2.0 * L_sx_mm / limite_w_inst_pf_ui)) and (w_sx_fin <= lim_sx_fin_mm) and (w_sx_fin <= (2.0 * L_sx_mm / limite_w_netfin_pf_ui))
 
             check_dx = True
@@ -5588,9 +5891,10 @@ with tab_pf:
             lim_dx_fin_mm = (2.0 * L_dx_mm / limite_w_fin_pf_ui) if L_dx > 0 else 0.0
             if L_dx > 0:
                 w_dx_G = max(0.0, (q_G_tr * L_dx_mm**4) / (8.0 * EI) + (q_G_tr * L_dx_mm**3 * L_mm) / (6.0 * EI) - (q_G_tr * L_mm**3 * L_dx_mm) / (24.0 * EI) - (q_G_tr * L_sx_mm**2 * L_mm * L_dx_mm) / (12.0 * EI))
-                w_dx_Q = (q_Q_tr * L_dx_mm**3 * (3.0 * L_dx_mm + 4.0 * L_mm)) / (24.0 * EI)
-                w_dx_inst = w_dx_G + w_dx_Q
-                w_dx_fin = w_dx_G * (1.0 + k_def_pf) + w_dx_Q * (1.0 + 0.3 * k_def_pf)
+                w_dx_Q_es = (q_Q_es_tr * L_dx_mm**3 * (3.0 * L_dx_mm + 4.0 * L_mm)) / (24.0 * EI)
+                w_dx_Q_nv = (q_Q_nv_tr * L_dx_mm**3 * (3.0 * L_dx_mm + 4.0 * L_mm)) / (24.0 * EI)
+                w_dx_inst = w_dx_G + w_dx_Q_es + w_dx_Q_nv
+                w_dx_fin = w_dx_G * (1.0 + k_def_pf) + w_dx_Q_es * (1.0 + psi2_q_pf * k_def_pf) + w_dx_Q_nv * (1.0 + psi2_neve_pf * k_def_pf)
                 check_dx = (w_dx_inst <= (2.0 * L_dx_mm / limite_w_inst_pf_ui)) and (w_dx_fin <= lim_dx_fin_mm) and (w_dx_fin <= (2.0 * L_dx_mm / limite_w_netfin_pf_ui))
 
             check_fuoco = True
@@ -5605,7 +5909,8 @@ with tab_pf:
                     check_fuoco = False
                 else:
                     W_y_fi = (b_fi * (h_fi ** 2)) / 6.0
-                    q_fi_tr = (1.0 * (peso_proprio_g1_pf + g2_totale_pf) + 1.0 * 0.3 * q_k_pf) * i_t
+                    # Combinazione eccezionale incendio NTC 2018 § 3.6.1.3 con psi2 da Tabella 2.5.I
+                    q_fi_tr = (1.0 * (peso_proprio_g1_pf + g2_totale_pf) + 1.0 * psi2_q_pf * q_k_pf + 1.0 * psi2_neve_pf * carico_neve_finale_pf) * i_t
                     M_A_fi = (q_fi_tr * L_sx**2) / 2.0
                     M_B_fi = (q_fi_tr * L_dx**2) / 2.0
                     M_camp_fi = max(0.0, (q_fi_tr * L**2) / 8.0 - (M_A_fi + M_B_fi) / 2.0)
@@ -5657,6 +5962,9 @@ with tab_pf:
                 'nome_solaio': nome_completo_pf,
                 'luogo': luogo_str_pf, 'zona_sismica': zona_sismica_pf,
                 'zona_vento': zona_vento_pf, 'pressione_vento': press_vento_str_pf,
+                'cat_uso_codice': info_cat_pf['codice'], 'cat_uso_label': info_cat_pf['label'],
+                'Qk_conc': info_cat_pf['Qk_conc'], 'Hk_lin': info_cat_pf['Hk_lin'],
+                'psi0': psi0_q_pf, 'psi1': psi1_q_pf, 'psi2': psi2_q_pf,
                 'luce': L, 'sbalzo_sx': L_sx, 'sbalzo_dx': L_dx,
                 'interasse_cm': interasse_travetti_ui, 'classe_legno': classe_legno_pf_ui,
                 'g2_tot': g2_totale_pf, 'qk': q_k_pf, 'qsk': neve_base_pf,
@@ -5682,6 +5990,8 @@ with tab_pf:
         tabella_pf = [
             {
                 "Solaio": s['nome_solaio'],
+                "Cat. Uso (Tab. 3.1.II)": s.get('cat_uso_codice', 'Cat. A1'),
+                "qk [kN/m²]": round(s['qk'], 2),
                 "Luce [m]": s['luce'],
                 "Sbalzi Sx / Dx [m]": f"{s['sbalzo_sx']:.2f} / {s['sbalzo_dx']:.2f}",
                 "Interasse [cm]": s['interasse_cm'],
