@@ -95,8 +95,8 @@ def azzera_dati(modulo="tutto"):
             "classe_fuoco_ui", "classe_servizio_ui",
             "testo_commerciale", "note_progetto_ui"
         ),
-        "xlam": ("xlam_", "_xlam", "_xlam_ui", "cat_uso_xlam_ui", "carichi_g2_xlam", "q_k_xlam", "qs_k_xlam", "chk_acc_xlam", "tipo_ost_xlam", "h_ost_xlam"),
-        "pf": ("pf_", "_pf", "_pf_ui", "cat_uso_pf_ui", "interasse_travetti_ui", "classe_legno_pf_ui", "carichi_g2_pf", "q_k_pf", "qs_k_pf", "chk_acc_pf", "tipo_ost_pf", "h_ost_pf"),
+        "xlam": ("xlam_", "_xlam", "_xlam_ui", "tipo_solaio_xlam_ui", "chk_vib_xlam", "cat_uso_xlam_ui", "carichi_g2_xlam", "q_k_xlam", "qs_k_xlam", "chk_acc_xlam", "tipo_ost_xlam", "h_ost_xlam"),
+        "pf": ("pf_", "_pf", "_pf_ui", "tipo_solaio_pf_ui", "chk_vib_pf", "cat_uso_pf_ui", "interasse_travetti_ui", "classe_legno_pf_ui", "carichi_g2_pf", "q_k_pf", "qs_k_pf", "chk_acc_pf", "tipo_ost_pf", "h_ost_pf"),
         "travi": ("trave_", "travi_", "_trave", "_travi", "_tr", "_tr_ui", "num_campate_tr", "campata_tr_"),
         "carport": ("cp_", "carport_", "_cp", "_cp_ui", "tipo_terreno_ui"),
     }
@@ -2996,61 +2996,98 @@ def _on_change_cat_uso_pf():
     st.session_state["q_k_pf"] = float(info_cat["qk"])
 
 
-def calcola_proprieta_efficaci_xlam(strati, orientamento, def_fuoco=0):
-    strati_eff = list(strati)
-    rimosso = def_fuoco
-    for i in range(len(strati_eff)-1, -1, -1):
+def calcola_proprieta_efficaci_xlam(strati, orientamento, def_fuoco=0.0, L_eff_mm=5000.0, E0=11000.0, G90=50.0):
+    """
+    Calcola le proprietà flessionali efficaci (I_eff, W_eff, S_r, I_eff_trasv) per unità di larghezza (b = 1 mm)
+    di un pannello CLT/XLAM secondo il Metodo Gamma (EN 1995-1-1 Annex B / CNR-DT 206 R1),
+    considerando la deformabilità a rolling shear (G90) degli strati trasversali e l'eventuale carbonizzazione.
+    """
+    strati_eff = [float(t) for t in strati]
+    rimosso = float(def_fuoco)
+    for i in range(len(strati_eff) - 1, -1, -1):
         if rimosso >= strati_eff[i]:
             rimosso -= strati_eff[i]
-            strati_eff[i] = 0
+            strati_eff[i] = 0.0
         else:
             strati_eff[i] -= rimosso
-            rimosso = 0
+            rimosso = 0.0
             break
 
-    A_eff = 0
-    S_eff = 0
-    y_curr = 0
-    for i in range(len(strati_eff)):
-        t = strati_eff[i]
-        if orientamento[i] == 1 and t > 0:
-            y_centro = y_curr + t/2
-            A_eff += t
-            S_eff += t * y_centro
-        y_curr += t
-        
-    if A_eff == 0: return 0, 0 
-        
-    y_g = S_eff / A_eff
-    
-    I_eff = 0
-    y_curr = 0
-    for i in range(len(strati_eff)):
-        t = strati_eff[i]
-        if orientamento[i] == 1 and t > 0:
-            y_centro = y_curr + t/2
-            I_strato = (1.0 * t**3) / 12  
-            I_eff += I_strato + t * (y_centro - y_g)**2
-        y_curr += t
-        
-    I_eff *= 0.85 
-    
-    y_top_long = -1
-    y_bot_long = -1
-    y_c = 0
-    for i in range(len(strati_eff)):
-        t = strati_eff[i]
-        if orientamento[i] == 1 and t > 0:
-            if y_top_long == -1: y_top_long = y_c
-            y_bot_long = y_c + t
-        y_c += t
-        
-    dist_top = abs(y_top_long - y_g) if y_top_long != -1 else 1
-    dist_bot = abs(y_bot_long - y_g) if y_bot_long != -1 else 1
-    y_max = max(dist_top, dist_bot)
-    
-    W_eff = I_eff / y_max if y_max > 0 else 0
-    return I_eff, W_eff
+    z_centers = []
+    z_curr = 0.0
+    for t in strati_eff:
+        z_centers.append(z_curr + t / 2.0)
+        z_curr += t
+
+    long_idx = [i for i, o in enumerate(orientamento) if o == 1 and strati_eff[i] > 0.0]
+    n_long = len(long_idx)
+    if n_long == 0:
+        return 0.0, 0.0, 0.0, 0.0
+
+    mid = n_long // 2
+    gammas = [1.0] * n_long
+    L_eff_safe = max(500.0, float(L_eff_mm))
+
+    for k in range(mid - 1, -1, -1):
+        i_out = long_idx[k]
+        i_in = long_idx[k + 1]
+        t_cross = sum(strati_eff[j] for j in range(i_out + 1, i_in) if orientamento[j] == 0)
+        t_out = strati_eff[i_out]
+        gammas[k] = 1.0 / (1.0 + (math.pi**2 * E0 * t_out * t_cross) / (L_eff_safe**2 * G90))
+
+    for k in range(mid + 1, n_long):
+        i_out = long_idx[k]
+        i_in = long_idx[k - 1]
+        t_cross = sum(strati_eff[j] for j in range(i_in + 1, i_out) if orientamento[j] == 0)
+        t_out = strati_eff[i_out]
+        gammas[k] = 1.0 / (1.0 + (math.pi**2 * E0 * t_out * t_cross) / (L_eff_safe**2 * G90))
+
+    num_zg = sum(gammas[k] * strati_eff[long_idx[k]] * z_centers[long_idx[k]] for k in range(n_long))
+    den_zg = sum(gammas[k] * strati_eff[long_idx[k]] for k in range(n_long))
+    if den_zg <= 0.0:
+        return 0.0, 0.0, 0.0, 0.0
+    z_g = num_zg / den_zg
+
+    I_eff = 0.0
+    max_lever = 0.0
+    for k in range(n_long):
+        idx = long_idx[k]
+        t = strati_eff[idx]
+        a_i = abs(z_centers[idx] - z_g)
+        I_eff += (t**3) / 12.0 + gammas[k] * t * (a_i**2)
+        lever = gammas[k] * a_i + 0.5 * t
+        if lever > max_lever:
+            max_lever = lever
+
+    W_eff = I_eff / max_lever if max_lever > 0.0 else 0.0
+
+    # Momento statico S_r all'asse neutro z_g per la verifica a rolling shear (tau_r,d)
+    S_r = 0.0
+    z_c = 0.0
+    for i, t in enumerate(strati_eff):
+        if orientamento[i] == 1 and t > 0.0:
+            k_pos = long_idx.index(i)
+            g_k = gammas[k_pos]
+            z_bot = z_c + t
+            if z_bot <= z_g:
+                S_r += g_k * t * (z_g - (z_c + t / 2.0))
+            elif z_c < z_g < z_bot:
+                t_above = z_g - z_c
+                S_r += g_k * t_above * (t_above / 2.0)
+        z_c += t
+
+    # Rigidezza trasversale equivalente I_eff_trasv (per ripartizione carico concentrato vibrazioni)
+    trasv_idx = [i for i, o in enumerate(orientamento) if o == 0 and strati_eff[i] > 0.0]
+    I_eff_trasv = 0.0
+    if trasv_idx:
+        num_zt = sum(strati_eff[i] * z_centers[i] for i in trasv_idx)
+        den_zt = sum(strati_eff[i] for i in trasv_idx)
+        z_gt = num_zt / den_zt if den_zt > 0 else z_g
+        for i in trasv_idx:
+            t = strati_eff[i]
+            I_eff_trasv += (t**3) / 12.0 + 0.85 * t * ((z_centers[i] - z_gt)**2)
+
+    return I_eff, W_eff, S_r, I_eff_trasv
 
 pannelli_xlam_db = [
     {"nome": "CLT 90 C3s", "spessore": 90, "strati": [30, 30, 30], "orientamento": [1, 0, 1]},
@@ -3147,6 +3184,7 @@ def genera_word_xlam(dati):
     sbalzi_txt = ""
     if dati.get('sbalzo_sx', 0.0) > 0 or dati.get('sbalzo_dx', 0.0) > 0:
         sbalzi_txt = f" | Sbalzo sx: {dati.get('sbalzo_sx', 0.0):.2f} m | Sbalzo dx: {dati.get('sbalzo_dx', 0.0):.2f} m"
+    doc.add_paragraph(f"Tipologia solaio: {dati.get('tipo_solaio', 'Solaio Interpiano (neve esclusa)')}")
     doc.add_paragraph(f"Luce campata principale: {dati['luce']} m{sbalzi_txt}")
     doc.add_paragraph(f"Categoria d'uso (Tab. 3.1.II NTC 2018): {dati.get('cat_uso_label', 'Cat. A1 — Ambienti ad uso residenziale [2,00 kN/m²]')}")
     doc.add_paragraph(f"Carichi permanenti portati (G2): {dati['g2_tot']:.2f} kN/m²")
@@ -3155,19 +3193,23 @@ def genera_word_xlam(dati):
         f"(Rif. Tab. 3.1.II: Qk conc. = {dati.get('Qk_conc', 2.0):.2f} kN, Hk lin. = {dati.get('Hk_lin', 1.0):.2f} kN/m | "
         f"Tab. 2.5.I: ψ0 = {dati.get('psi0', 0.70):.2f}, ψ1 = {dati.get('psi1', 0.50):.2f}, ψ2 = {dati.get('psi2', 0.30):.2f})"
     )
-    doc.add_paragraph(f"Carico neve al suolo (qsk): {dati['qsk']} kN/m²")
-    if dati['accumulo_attivo']:
-        doc.add_paragraph(f"Accumulo neve considerato: Tipo ostacolo {dati['tipo_ost']} (h = {dati['h_ost']} m) -> μ = {dati['mu_calc']:.2f}, q_s = {dati['neve_fin']:.2f} kN/m²")
+    if dati.get('neve_fin', 0.0) > 0 or 'Copertura' in dati.get('tipo_solaio', ''):
+        doc.add_paragraph(f"Carico neve al suolo (qsk): {dati['qsk']:.2f} kN/m²")
+        if dati['accumulo_attivo']:
+            doc.add_paragraph(f"Accumulo neve considerato: Tipo ostacolo {dati['tipo_ost']} (h = {dati['h_ost']} m) -> μ = {dati['mu_calc']:.2f}, q_s = {dati['neve_fin']:.2f} kN/m²")
+    else:
+        doc.add_paragraph("Carico neve: Non applicabile (Solaio interpiano interno)")
     doc.add_paragraph(f"Limiti di freccia SLE: w_inst <= L/{dati['lim_inst']}, w_net,fin <= L/{dati['lim_netfin']}, w_fin <= L/{dati['lim_fin']}")
     doc.add_paragraph(f"Requisito Antincendio: {dati['fuoco']}")
 
     doc.add_heading('2. Risultati della Verifica e Pannello Ottimizzato', level=1)
     doc.add_paragraph(f"Pannello CLT Selezionato: {dati['pannello_nome']} (Spessore totale: {dati['spessore']} mm)")
     doc.add_paragraph(f"Composizione strati (Top -> Bottom): {dati['strati']} mm")
-    doc.add_paragraph(f"Peso proprio strutturale (G1): {dati['g1']:.2f} kN/m²")
+    doc.add_paragraph(f"Peso proprio strutturale (G1): {dati['g1']:.2f} kN/m² | Reazione appoggio SLU: {dati.get('reazione_appoggio', 0.0):.2f} kN/m")
     
-    doc.add_heading('3. Verifiche SLU e SLE', level=1)
-    doc.add_paragraph(f"Verifica a Flessione (SLU): Tensione σ_m,d = {dati['sigma_m']:.2f} MPa (Resistenza f_md = {dati['f_md']:.2f} MPa) -> VERIFICATO")
+    doc.add_heading('3. Verifiche SLU, SLE e Vibrazioni (EN 1995-1-1 Metodo Gamma)', level=1)
+    doc.add_paragraph(f"Verifica a Flessione (SLU): M_Ed = {dati.get('M_ed_kNm', 0.0):.2f} kNm/m | σ_m,d = {dati['sigma_m']:.2f} MPa <= f_m,d = {dati['f_md']:.2f} MPa -> VERIFICATO")
+    doc.add_paragraph(f"Verifica a Rolling Shear (SLU): V_Ed = {dati.get('V_ed_kN', 0.0):.2f} kN/m | τ_r,d = {dati.get('tau_r_d', 0.0):.3f} MPa <= f_r,d = {dati.get('f_rd', 0.704):.3f} MPa -> VERIFICATO")
     doc.add_paragraph(f"Verifica Deformabilità (SLE):")
     doc.add_paragraph(f" - Campata: w_inst = {dati['w_inst']:.2f} mm (Limite: {dati['lim_inst_mm']:.1f} mm)")
     doc.add_paragraph(f" - Campata: w_fin = {dati['w_fin']:.2f} mm (Limite: {dati['lim_fin_mm']:.1f} mm)")
@@ -3175,6 +3217,11 @@ def genera_word_xlam(dati):
         doc.add_paragraph(f" - Sbalzo Sx (L_sx = {dati['sbalzo_sx']:.2f} m): w_fin = {dati.get('w_sx_fin', 0.0):.2f} mm (Limite: {dati.get('lim_sx_fin_mm', 0.0):.1f} mm)")
     if dati.get('sbalzo_dx', 0.0) > 0:
         doc.add_paragraph(f" - Sbalzo Dx (L_dx = {dati['sbalzo_dx']:.2f} m): w_fin = {dati.get('w_dx_fin', 0.0):.2f} mm (Limite: {dati.get('lim_dx_fin_mm', 0.0):.1f} mm)")
+    if 'f1_hz' in dati:
+        doc.add_paragraph(
+            f"Verifica alle Vibrazioni (EN 1995-1-1 § 7.3): Frequenza propria f1 = {dati['f1_hz']:.2f} Hz (rif. >= 8,00 Hz) | "
+            f"Freccia istantanea da carico concentrato 1 kN: a = {dati['a_mm_kN']:.2f} mm/kN (rif. <= 1,50 mm/kN)"
+        )
     
     if dati['fuoco'] != "R 0":
         doc.add_heading('4. Verifica Antincendio', level=1)
@@ -4012,6 +4059,7 @@ def genera_word_platform_frame(dpf):
     doc.add_paragraph(f"Azione Sismica: {dpf.get('zona_sismica', 'N.D.')} | Vento: {dpf.get('zona_vento', 'N.D.')} ({dpf.get('pressione_vento', 'N.D.')})")
 
     doc.add_heading("1. Geometria e Carichi di Progetto", level=2)
+    doc.add_paragraph(f"Tipologia solaio: {dpf.get('tipo_solaio', 'Solaio Interpiano (neve esclusa)')}")
     doc.add_paragraph(
         f"Luce campata principale: {dpf['luce']:.2f} m | "
         f"Sbalzo Sx: {dpf['sbalzo_sx']:.2f} m | Sbalzo Dx: {dpf['sbalzo_dx']:.2f} m"
@@ -4043,6 +4091,11 @@ def genera_word_platform_frame(dpf):
         f"Verifica Deformabilità (SLE): w_inst = {dpf['w_inst']:.2f} mm (Lim. {dpf['lim_inst_mm']:.1f} mm) | "
         f"w_fin = {dpf['w_fin']:.2f} mm (Lim. {dpf['lim_fin_mm']:.1f} mm)"
     )
+    if 'f1_hz' in dpf:
+        doc.add_paragraph(
+            f"Verifica alle Vibrazioni (EN 1995-1-1 § 7.3): Frequenza propria f1 = {dpf['f1_hz']:.2f} Hz (rif. >= 8,00 Hz) | "
+            f"Freccia istantanea da carico concentrato 1 kN: a = {dpf['a_mm_kN']:.2f} mm/kN (rif. <= 1,50 mm/kN)"
+        )
     if dpf['fuoco'] != "R 0":
         doc.add_paragraph(
             f"Verifica Antincendio ({dpf['fuoco']} - 3 lati esposti): d_ef = {dpf['d_ef']:.1f} mm | "
@@ -5273,6 +5326,7 @@ with tab_xlam:
         nome_cap="Solaio XLAM",
         exact_keys=(
             "maps_url_xlam", "comune_xlam", "quota_xlam_ui", "nome_solaio_xlam_ui",
+            "tipo_solaio_xlam_ui", "chk_vib_xlam",
             "luce_xlam_ui", "sbalzo_sx_xlam_ui", "sbalzo_dx_xlam_ui",
             "carichi_g2_xlam", "cat_uso_xlam_ui", "q_k_xlam", "qs_k_xlam",
             "chk_acc_xlam", "tipo_ost_xlam", "h_ost_xlam",
@@ -5282,7 +5336,7 @@ with tab_xlam:
         prefixes=("xlam_",),
         suffixes=("_xlam", "_xlam_ui")
     )
-    st.markdown("Il dimensionamento considera la gamma stratigrafica tipica per pannelli CLT da solaio a marchio **Stora Enso** (pannelli C a 3, 5, 7 e 8 strati).")
+    st.markdown("Il dimensionamento utilizza il **Metodo Gamma (EN 1995-1-1 Annex B / CNR-DT 206 R1)** su pannelli CLT a 3, 5, 7 e 8 strati (gamma tipica **Stora Enso**), verificando flessione, **rolling shear**, deformabilità SLE, vibrazioni e resistenza al fuoco.")
     
     st.markdown("### 📍 Localizzazione Cantiere Solaio (Google Maps, Comune e Quota Altimetrica)")
     col_x_loc1, col_x_loc2, col_x_loc3 = st.columns([2, 1, 1])
@@ -5296,7 +5350,18 @@ with tab_xlam:
 
     st.markdown("---")
     
-    nome_solaio_xlam_ui = st.text_input("Nome / Identificativo Solaio (opzionale, es. Solaio Campata Nord)", value="", key="nome_solaio_xlam_ui")
+    col_x_id1, col_x_id2 = st.columns([1.2, 1.8])
+    with col_x_id1:
+        nome_solaio_xlam_ui = st.text_input("Nome / Identificativo Solaio (opzionale)", value="", key="nome_solaio_xlam_ui")
+    with col_x_id2:
+        tipo_solaio_xlam_ui = st.radio(
+            "Tipologia / Posizione Solaio",
+            ["Solaio Interpiano (neve esclusa)", "Solaio di Copertura (con carico neve)"],
+            horizontal=True,
+            key="tipo_solaio_xlam_ui"
+        )
+    is_interpiano_xlam = "Interpiano" in tipo_solaio_xlam_ui
+
     col_x1, col_x2, col_x3 = st.columns(3)
     with col_x1:
         luce_xlam_ui = st.number_input("Luce campata principale del solaio (m)", min_value=1.0, value=5.0, step=0.1, key="luce_xlam_ui")
@@ -5326,8 +5391,7 @@ with tab_xlam:
     if "q_k_xlam" not in st.session_state:
         st.session_state["q_k_xlam"] = float(info_cat_xlam["qk"])
 
-    col_qx1, col_qx2 = st.columns(2)
-    with col_qx1:
+    if is_interpiano_xlam:
         q_k_xlam = st.number_input(
             "Sovraccarico d'esercizio distribuito - qk (kN/m²)",
             min_value=0.0,
@@ -5335,15 +5399,30 @@ with tab_xlam:
             key="q_k_xlam",
             help="Valore impostato automaticamente dalla Tabella 3.1.II NTC 2018 (modificabile manualmente per casi specifici)."
         )
-    with col_qx2:
-        qs_k_xlam = st.number_input(
-            "Carico Neve al suolo - qsk manuale (kN/m²)",
-            min_value=0.0,
-            value=0.0,
-            step=0.1,
-            key="qs_k_xlam",
-            help="Lascia 0.0 per calcolo automatico da località e quota altimetrica (NTC 2018 § 3.4.2)."
-        )
+        qs_k_xlam = 0.0
+        accumulo_xlam_attivo = False
+        tipo_ost_xlam = ""
+        h_ost_xlam = 0.0
+        st.caption("🏢 **Solaio Interpiano:** carico neve automaticamente escluso ($q_s = 0{,}00\\text{ kN/m}^2$).")
+    else:
+        col_qx1, col_qx2 = st.columns(2)
+        with col_qx1:
+            q_k_xlam = st.number_input(
+                "Sovraccarico d'esercizio / manutenzione - qk (kN/m²)",
+                min_value=0.0,
+                step=0.25,
+                key="q_k_xlam",
+                help="Per coperture non praticabili (Cat. H1) impostare 0,50 kN/m²."
+            )
+        with col_qx2:
+            qs_k_xlam = st.number_input(
+                "Carico Neve al suolo - qsk manuale (kN/m²)",
+                min_value=0.0,
+                value=0.0,
+                step=0.1,
+                key="qs_k_xlam",
+                help="Lascia 0.0 per calcolo automatico da località e quota altimetrica (NTC 2018 § 3.4.2)."
+            )
 
     st.caption(
         f"📘 **{info_cat_xlam['note']}** | Carico tabellare $q_k$ = **{info_cat_xlam['qk']:.2f} kN/m²** | "
@@ -5355,16 +5434,17 @@ with tab_xlam:
     if abs(float(q_k_xlam) - float(info_cat_xlam["qk"])) > 1e-3 and info_cat_xlam["codice"] != "Personalizzato":
         st.info(f"ℹ️ Valore manuale $q_k$ = **{q_k_xlam:.2f} kN/m²** applicato (valore tabellare {info_cat_xlam['codice']}: {info_cat_xlam['qk']:.2f} kN/m²).")
 
-    st.markdown("#### ❄️ Accumulo Neve (Copertura - NTC 2018)")
-    accumulo_xlam_attivo = st.checkbox("Considera Accumulo Neve", key="chk_acc_xlam")
-    if accumulo_xlam_attivo:
-        col_ax1, col_ax2 = st.columns(2)
-        with col_ax1:
-            tipo_ost_xlam = st.selectbox("Tipologia Ostacolo", ["Parapetto", "Edificio adiacente più alto"], key="tipo_ost_xlam")
-        with col_ax2:
-            h_ost_xlam = st.number_input("Altezza ostacolo h (m)", min_value=0.0, value=1.0, step=0.1, key="h_ost_xlam")
+    if not is_interpiano_xlam:
+        st.markdown("#### ❄️ Accumulo Neve (Copertura - NTC 2018)")
+        accumulo_xlam_attivo = st.checkbox("Considera Accumulo Neve", key="chk_acc_xlam")
+        if accumulo_xlam_attivo:
+            col_ax1, col_ax2 = st.columns(2)
+            with col_ax1:
+                tipo_ost_xlam = st.selectbox("Tipologia Ostacolo", ["Parapetto", "Edificio adiacente più alto"], key="tipo_ost_xlam")
+            with col_ax2:
+                h_ost_xlam = st.number_input("Altezza ostacolo h (m)", min_value=0.0, value=1.0, step=0.1, key="h_ost_xlam")
 
-    st.markdown("#### Stati limite di esercizio (SLE) - Limiti di Freccia")
+    st.markdown("#### Stati limite di esercizio (SLE) - Limiti di Freccia e Vibrazioni")
     col_sl1, col_sl2, col_sl3 = st.columns(3)
     with col_sl1:
         limite_w_inst_ui = st.number_input("Valore limite w_inst (L / ...)", min_value=100, value=300, step=10, key="limite_w_inst_ui")
@@ -5372,6 +5452,15 @@ with tab_xlam:
         limite_w_netfin_ui = st.number_input("Valore limite w_net,fin (L / ...)", min_value=100, value=300, step=10, key="limite_w_netfin_ui")
     with col_sl3:
         limite_w_fin_ui = st.number_input("Valore limite w_fin (L / ...)", min_value=100, value=250, step=10, key="limite_w_fin_ui")
+
+    if is_interpiano_xlam:
+        chk_vib_xlam = st.checkbox(
+            "Includi verifica alle vibrazioni calpestio (EN 1995-1-1 § 7.3: f₁ ≥ 8,0 Hz e a ≤ 1,5 mm/kN)",
+            value=True,
+            key="chk_vib_xlam"
+        )
+    else:
+        chk_vib_xlam = False
 
     st.markdown("#### Resistenza al Fuoco")
     classe_fuoco_xlam = st.selectbox("Requisito Antincendio (carbonizzazione all'intradosso)", ["R 0", "R 30", "R 60", "R 90"], key="xlam_fuoco")
@@ -5387,24 +5476,31 @@ with tab_xlam:
         comune_finale_xlam = comune_xlam if comune_xlam else place_xlam
         luogo_str_xlam, qsk_xlam, zona_vento_xlam, press_vento_str_xlam, zona_sismica_xlam, alt_xlam = estrai_parametri_ntc_da_coordinate_e_comune(lat_xlam, lon_xlam, comune_finale_xlam, quota_manuale=quota_xlam_ui)
         
-        neve_base_xlam = qs_k_xlam if qs_k_xlam > 0.0 else qsk_xlam
         g2_totale = df_g2["Carico [kN/m²]"].fillna(0.0).sum()
-        
-        if accumulo_xlam_attivo and neve_base_xlam > 0:
-            mu_xlam_calc = min(2.0 if tipo_ost_xlam == "Parapetto" else 4.0, max(0.8, 2.0 * h_ost_xlam / neve_base_xlam))
-            carico_neve_finale = mu_xlam_calc * neve_base_xlam
+        if is_interpiano_xlam:
+            neve_base_xlam = 0.0
+            mu_xlam_calc = 0.0
+            carico_neve_finale = 0.0
         else:
-            mu_xlam_calc = 0.8
-            carico_neve_finale = neve_base_xlam
+            neve_base_xlam = qs_k_xlam if qs_k_xlam > 0.0 else qsk_xlam
+            if accumulo_xlam_attivo and neve_base_xlam > 0:
+                mu_xlam_calc = min(2.0 if tipo_ost_xlam == "Parapetto" else 4.0, max(0.8, 2.0 * h_ost_xlam / neve_base_xlam))
+                carico_neve_finale = mu_xlam_calc * neve_base_xlam
+            else:
+                mu_xlam_calc = 0.8
+                carico_neve_finale = neve_base_xlam
         
         st.success(f"📍 Località rilevata: {luogo_str_xlam}  \n🌍 Azione Sismica: **{zona_sismica_xlam}** | 💨 Vento: **{zona_vento_xlam} ({press_vento_str_xlam})**")
             
-        E_mean = 11000.0  
-        f_mk = 24.0        
+        E_mean = 11000.0
+        G_90 = 50.0
+        f_mk = 24.0
+        f_rk = 1.10
         gamma_m = 1.25
-        k_mod = 0.8
+        k_mod = 0.80
         f_md = f_mk * k_mod / gamma_m
-        k_def = 0.8 
+        f_rd = f_rk * k_mod / gamma_m
+        k_def = 0.80
         
         d_ef = 0.0
         if classe_fuoco_xlam == "R 30": d_ef = 30 * 0.65 + 7.0
@@ -5445,19 +5541,30 @@ with tab_xlam:
             
             M_ed_kNm = max(M_camp, M_A, M_B)
             M_ed = M_ed_kNm * 1000000.0  
+
+            # Taglio massimo SLU (per metro di larghezza)
+            V_sx = q_slu * L_sx
+            V_dx = q_slu * L_dx
+            V_A_c = (q_slu * L) / 2.0 + (M_A - M_B_min) / L
+            V_B_c = (q_slu * L) / 2.0 + (M_B - M_A_min) / L
+            V_ed_kN = max(V_sx, V_dx, V_A_c, V_B_c)
             
-            I_eff, W_eff = calcola_proprieta_efficaci_xlam(pannello["strati"], pannello["orientamento"])
-            I_eff *= 1000.0  
-            W_eff *= 1000.0
+            I_eff_mm, W_eff_mm, S_r_mm, I_eff_trasv_mm = calcola_proprieta_efficaci_xlam(
+                pannello["strati"], pannello["orientamento"], def_fuoco=0.0, L_eff_mm=L_mm, E0=E_mean, G90=G_90
+            )
+            I_eff = I_eff_mm * 1000.0
+            W_eff = W_eff_mm * 1000.0
+            S_r = S_r_mm * 1000.0
+            I_eff_trasv = I_eff_trasv_mm * 1000.0
             
             sigma_m = M_ed / W_eff if W_eff > 0 else 999.0
-            check_slu = sigma_m <= f_md
+            tau_r_d = ((V_ed_kN * 1000.0) * S_r) / (I_eff * 1000.0) if I_eff > 0 else 999.0
+            check_slu = (sigma_m <= f_md) and (tau_r_d <= f_rd)
             
-            # Frecce SLE (campata centrale ed estremità sbalzi) con psi2 da Tabella 2.5.I NTC 2018
-            q_G = (peso_proprio_g1 + g2_totale) / 1000.0
-            q_Q_es = q_k_xlam / 1000.0
-            q_Q_nv = carico_neve_finale / 1000.0
-            q_Q = q_Q_es + q_Q_nv
+            # Frecce SLE (campata centrale ed estremità sbalzi) — carichi in kN/m = N/mm
+            q_G = peso_proprio_g1 + g2_totale
+            q_Q_es = q_k_xlam
+            q_Q_nv = carico_neve_finale
             EI = E_mean * I_eff
             
             w_camp_G = max(0.0, (5.0 * q_G * L_mm**4) / (384.0 * EI) - (q_G * (L_sx_mm**2 + L_dx_mm**2) * L_mm**2) / (32.0 * EI))
@@ -5494,14 +5601,24 @@ with tab_xlam:
                 w_dx_inst = w_dx_G + w_dx_Q_es + w_dx_Q_nv
                 w_dx_fin = w_dx_G * (1.0 + k_def) + w_dx_Q_es * (1.0 + psi2_q_xlam * k_def) + w_dx_Q_nv * (1.0 + psi2_neve_xlam * k_def)
                 check_dx = (w_dx_inst <= (2.0 * L_dx_mm / limite_w_inst_ui)) and (w_dx_fin <= lim_dx_fin_mm) and (w_dx_fin <= (2.0 * L_dx_mm / limite_w_netfin_ui))
+
+            # Verifica Vibrazioni (EN 1995-1-1 § 7.3)
+            massa_kg_m2 = max(10.0, ((peso_proprio_g1 + g2_totale) * 1000.0) / 9.81)
+            EI_l_Nm = EI / 1e6
+            f1_hz = (math.pi / (2.0 * (L**2))) * math.sqrt(EI_l_Nm / massa_kg_m2)
+            rapporto_trasv = (I_eff_trasv / I_eff) if I_eff > 0 else 0.0
+            b_eff_m = min(L, max(1.0, (L / 1.1) * (rapporto_trasv ** 0.25)))
+            a_mm_kN = (1000.0 * (L_mm**3)) / (48.0 * EI * b_eff_m) if EI > 0 else 999.0
+            check_vib = ((f1_hz >= 8.0) and (a_mm_kN <= 1.50)) if (is_interpiano_xlam and chk_vib_xlam) else True
             
             check_fuoco = True
             sigma_m_fi = 0.0
             f_md_fi = 1.15 * f_mk / 1.0
             if d_ef > 0:
-                I_eff_fi, W_eff_fi = calcola_proprieta_efficaci_xlam(pannello["strati"], pannello["orientamento"], d_ef)
-                I_eff_fi *= 1000.0
-                W_eff_fi *= 1000.0
+                I_eff_fi_mm, W_eff_fi_mm, _, _ = calcola_proprieta_efficaci_xlam(
+                    pannello["strati"], pannello["orientamento"], def_fuoco=d_ef, L_eff_mm=L_mm, E0=E_mean, G90=G_90
+                )
+                W_eff_fi = W_eff_fi_mm * 1000.0
                 
                 # Combinazione eccezionale incendio NTC 2018 § 3.6.1.3 con psi2 da Tabella 2.5.I
                 q_fi = 1.0 * (peso_proprio_g1 + g2_totale) + 1.0 * psi2_q_xlam * q_k_xlam + 1.0 * psi2_neve_xlam * carico_neve_finale
@@ -5513,7 +5630,7 @@ with tab_xlam:
                 sigma_m_fi = M_ed_fi / W_eff_fi if W_eff_fi > 0 else 999.0
                 check_fuoco = sigma_m_fi <= f_md_fi
 
-            if check_slu and check_camp and check_sx and check_dx and check_fuoco:
+            if check_slu and check_camp and check_sx and check_dx and check_vib and check_fuoco:
                 pannello_idoneo = pannello
                 break
                 
@@ -5523,22 +5640,22 @@ with tab_xlam:
             reazione_appoggio_xlam = max(R_A_max, R_B_max)
             
             st.success(f"✅ **Solaio XLAM Ottimizzato Trovato:** {pannello_idoneo['nome']} (Spessore {pannello_idoneo['spessore']} mm)")
-            st.markdown(f"**Composizione strati (Top -> Bottom):** {pannello_idoneo['strati']} mm")
+            st.markdown(f"**Composizione strati (Top -> Bottom):** {pannello_idoneo['strati']} mm | **Tipologia:** {tipo_solaio_xlam_ui}")
             st.write(f"Peso proprio strutturale (G1) considerato nel calcolo: **{peso_proprio_g1:.2f} kN/m²** | Reazione max appoggio (SLU): **{reazione_appoggio_xlam:.2f} kN/m**")
             
             c_res1, c_res2, c_res3 = st.columns(3)
             with c_res1:
-                st.markdown("#### Verifica a Flessione (SLU)")
-                st.write(f"$M_{{Ed,max}}$ = **{M_ed_kNm:.2f} kNm/m**")
-                st.write(f"$\\sigma_{{m,d}}$ = **{sigma_m:.2f} MPa**")
-                st.write(f"$f_{{m,d}}$ limite = **{f_md:.2f} MPa**")
+                st.markdown("#### Verifiche SLU (Metodo Gamma)")
+                st.write(f"$M_{{Ed,max}}$ = **{M_ed_kNm:.2f} kNm/m** | $\\sigma_{{m,d}}$ = **{sigma_m:.2f} MPa** (Lim. {f_md:.2f} MPa)")
+                st.write(f"$V_{{Ed,max}}$ = **{V_ed_kN:.2f} kN/m** | $\\tau_{{r,d}}$ = **{tau_r_d:.3f} MPa** (Lim. $f_{{r,d}}$ = {f_rd:.3f} MPa)")
             with c_res2:
-                st.markdown("#### Verifica Frecce (SLE)")
+                st.markdown("#### Verifiche SLE e Vibrazioni")
                 st.write(f"**Campata:** $w_{{inst}}$ = **{w_camp_inst:.2f} mm** | $w_{{fin}}$ = **{w_camp_fin:.2f} mm** (Lim. {lim_camp_fin:.1f} mm)")
                 if L_sx > 0:
                     st.write(f"**Sbalzo Sx:** $w_{{fin}}$ = **{w_sx_fin:.2f} mm** (Lim. {lim_sx_fin_mm:.1f} mm)")
                 if L_dx > 0:
                     st.write(f"**Sbalzo Dx:** $w_{{fin}}$ = **{w_dx_fin:.2f} mm** (Lim. {lim_dx_fin_mm:.1f} mm)")
+                st.write(f"**Vibrazioni:** $f_1$ = **{f1_hz:.2f} Hz** (≥ 8,0 Hz) | $a$ = **{a_mm_kN:.2f} mm/kN** (≤ 1,50)")
             with c_res3:
                 st.markdown("#### Verifica Antincendio")
                 if classe_fuoco_xlam == "R 0":
@@ -5559,6 +5676,7 @@ with tab_xlam:
 
             dati_xlam_record = {
                 'nome_solaio': nome_completo_solaio,
+                'tipo_solaio': tipo_solaio_xlam_ui,
                 'luogo': luogo_str_xlam, 'zona_sismica': zona_sismica_xlam,
                 'zona_vento': zona_vento_xlam, 'pressione_vento': press_vento_str_xlam,
                 'cat_uso_codice': info_cat_xlam['codice'], 'cat_uso_label': info_cat_xlam['label'],
@@ -5573,11 +5691,13 @@ with tab_xlam:
                 'lim_inst': limite_w_inst_ui, 'lim_netfin': limite_w_netfin_ui, 'lim_fin': limite_w_fin_ui,
                 'fuoco': classe_fuoco_xlam, 'pannello_nome': pannello_idoneo['nome'],
                 'spessore': pannello_idoneo['spessore'], 'strati': pannello_idoneo['strati'],
-                'g1': peso_proprio_g1, 'sigma_m': sigma_m, 'f_md': f_md,
+                'g1': peso_proprio_g1, 'M_ed_kNm': M_ed_kNm, 'V_ed_kN': V_ed_kN,
+                'sigma_m': sigma_m, 'f_md': f_md, 'tau_r_d': tau_r_d, 'f_rd': f_rd,
                 'w_inst': w_camp_inst, 'w_fin': w_camp_fin,
                 'lim_inst_mm': lim_camp_inst, 'lim_fin_mm': lim_camp_fin,
                 'w_sx_fin': w_sx_fin, 'lim_sx_fin_mm': lim_sx_fin_mm,
                 'w_dx_fin': w_dx_fin, 'lim_dx_fin_mm': lim_dx_fin_mm,
+                'f1_hz': f1_hz, 'a_mm_kN': a_mm_kN,
                 'd_ef': d_ef, 'sigma_m_fi': sigma_m_fi if classe_fuoco_xlam != "R 0" else 0,
                 'f_md_fi': f_md_fi if classe_fuoco_xlam != "R 0" else 0,
                 'reazione_appoggio': reazione_appoggio_xlam
@@ -5632,6 +5752,7 @@ with tab_pf:
         nome_cap="Solaio Platform Frame",
         exact_keys=(
             "maps_url_pf", "comune_pf", "quota_pf_ui", "nome_solaio_pf_ui",
+            "tipo_solaio_pf_ui", "chk_vib_pf",
             "interasse_travetti_ui", "classe_legno_pf_ui",
             "luce_pf_ui", "sbalzo_sx_pf_ui", "sbalzo_dx_pf_ui",
             "carichi_g2_pf", "cat_uso_pf_ui", "q_k_pf", "qs_k_pf",
@@ -5642,7 +5763,7 @@ with tab_pf:
         prefixes=("pf_",),
         suffixes=("_pf", "_pf_ui")
     )
-    st.markdown("Dimensionamento orditura a travetti in legno (Massiccio KVH C24 o Lamellare GL24h) secondo **NTC 2018 / EN 1995-1-1** e resistenza al fuoco **EN 1995-1-2** (esposizione su 3 lati).")
+    st.markdown("Dimensionamento orditura a travetti in legno (Massiccio KVH C24 o Lamellare GL24h) secondo **NTC 2018 / EN 1995-1-1**, verifiche SLE/vibrazioni e resistenza al fuoco **EN 1995-1-2** (esposizione su 3 lati).")
 
     st.markdown("### 📍 Localizzazione Cantiere Solaio (Google Maps, Comune e Quota Altimetrica)")
     col_pf_loc1, col_pf_loc2, col_pf_loc3 = st.columns([2, 1, 1])
@@ -5656,9 +5777,19 @@ with tab_pf:
 
     st.markdown("---")
 
-    col_pf_id1, col_pf_id2, col_pf_id3 = st.columns([2, 1, 1])
-    with col_pf_id1:
-        nome_solaio_pf_ui = st.text_input("Nome / Identificativo Solaio (opzionale, es. Solaio Piano Primo)", value="", key="nome_solaio_pf_ui")
+    col_pf_top1, col_pf_top2 = st.columns([1.2, 1.8])
+    with col_pf_top1:
+        nome_solaio_pf_ui = st.text_input("Nome / Identificativo Solaio (opzionale)", value="", key="nome_solaio_pf_ui")
+    with col_pf_top2:
+        tipo_solaio_pf_ui = st.radio(
+            "Tipologia / Posizione Solaio",
+            ["Solaio Interpiano (neve esclusa)", "Solaio di Copertura (con carico neve)"],
+            horizontal=True,
+            key="tipo_solaio_pf_ui"
+        )
+    is_interpiano_pf = "Interpiano" in tipo_solaio_pf_ui
+
+    col_pf_id2, col_pf_id3 = st.columns(2)
     with col_pf_id2:
         interasse_travetti_ui = st.number_input("Interasse travetti (cm)", min_value=20.0, max_value=120.0, value=60.0, step=2.5, key="interasse_travetti_ui")
     with col_pf_id3:
@@ -5694,8 +5825,7 @@ with tab_pf:
     if "q_k_pf" not in st.session_state:
         st.session_state["q_k_pf"] = float(info_cat_pf["qk"])
 
-    col_qpf1, col_qpf2 = st.columns(2)
-    with col_qpf1:
+    if is_interpiano_pf:
         q_k_pf = st.number_input(
             "Sovraccarico d'esercizio distribuito - qk (kN/m²)",
             min_value=0.0,
@@ -5703,15 +5833,30 @@ with tab_pf:
             key="q_k_pf",
             help="Valore impostato automaticamente dalla Tabella 3.1.II NTC 2018 (modificabile manualmente per casi specifici)."
         )
-    with col_qpf2:
-        qs_k_pf = st.number_input(
-            "Carico Neve al suolo - qsk manuale (kN/m²)",
-            min_value=0.0,
-            value=0.0,
-            step=0.1,
-            key="qs_k_pf",
-            help="Lascia 0.0 per calcolo automatico da località e quota altimetrica (NTC 2018 § 3.4.2)."
-        )
+        qs_k_pf = 0.0
+        accumulo_pf_attivo = False
+        tipo_ost_pf = ""
+        h_ost_pf = 0.0
+        st.caption("🏢 **Solaio Interpiano:** carico neve automaticamente escluso ($q_s = 0{,}00\\text{ kN/m}^2$).")
+    else:
+        col_qpf1, col_qpf2 = st.columns(2)
+        with col_qpf1:
+            q_k_pf = st.number_input(
+                "Sovraccarico d'esercizio / manutenzione - qk (kN/m²)",
+                min_value=0.0,
+                step=0.25,
+                key="q_k_pf",
+                help="Per coperture non praticabili (Cat. H1) impostare 0,50 kN/m²."
+            )
+        with col_qpf2:
+            qs_k_pf = st.number_input(
+                "Carico Neve al suolo - qsk manuale (kN/m²)",
+                min_value=0.0,
+                value=0.0,
+                step=0.1,
+                key="qs_k_pf",
+                help="Lascia 0.0 per calcolo automatico da località e quota altimetrica (NTC 2018 § 3.4.2)."
+            )
 
     st.caption(
         f"📘 **{info_cat_pf['note']}** | Carico tabellare $q_k$ = **{info_cat_pf['qk']:.2f} kN/m²** | "
@@ -5723,16 +5868,17 @@ with tab_pf:
     if abs(float(q_k_pf) - float(info_cat_pf["qk"])) > 1e-3 and info_cat_pf["codice"] != "Personalizzato":
         st.info(f"ℹ️ Valore manuale $q_k$ = **{q_k_pf:.2f} kN/m²** applicato (valore tabellare {info_cat_pf['codice']}: {info_cat_pf['qk']:.2f} kN/m²).")
 
-    st.markdown("#### ❄️ Accumulo Neve (Copertura - NTC 2018)")
-    accumulo_pf_attivo = st.checkbox("Considera Accumulo Neve", key="chk_acc_pf")
-    if accumulo_pf_attivo:
-        col_apf1, col_apf2 = st.columns(2)
-        with col_apf1:
-            tipo_ost_pf = st.selectbox("Tipologia Ostacolo", ["Parapetto", "Edificio adiacente più alto"], key="tipo_ost_pf")
-        with col_apf2:
-            h_ost_pf = st.number_input("Altezza ostacolo h (m)", min_value=0.0, value=1.0, step=0.1, key="h_ost_pf")
+    if not is_interpiano_pf:
+        st.markdown("#### ❄️ Accumulo Neve (Copertura - NTC 2018)")
+        accumulo_pf_attivo = st.checkbox("Considera Accumulo Neve", key="chk_acc_pf")
+        if accumulo_pf_attivo:
+            col_apf1, col_apf2 = st.columns(2)
+            with col_apf1:
+                tipo_ost_pf = st.selectbox("Tipologia Ostacolo", ["Parapetto", "Edificio adiacente più alto"], key="tipo_ost_pf")
+            with col_apf2:
+                h_ost_pf = st.number_input("Altezza ostacolo h (m)", min_value=0.0, value=1.0, step=0.1, key="h_ost_pf")
 
-    st.markdown("#### Stati limite di esercizio (SLE) - Limiti di Freccia")
+    st.markdown("#### Stati limite di esercizio (SLE) - Limiti di Freccia e Vibrazioni")
     col_slpf1, col_slpf2, col_slpf3 = st.columns(3)
     with col_slpf1:
         limite_w_inst_pf_ui = st.number_input("Valore limite w_inst (L / ...)", min_value=100, value=300, step=10, key="limite_w_inst_pf_ui")
@@ -5740,6 +5886,15 @@ with tab_pf:
         limite_w_netfin_pf_ui = st.number_input("Valore limite w_net,fin (L / ...)", min_value=100, value=300, step=10, key="limite_w_netfin_pf_ui")
     with col_slpf3:
         limite_w_fin_pf_ui = st.number_input("Valore limite w_fin (L / ...)", min_value=100, value=250, step=10, key="limite_w_fin_pf_ui")
+
+    if is_interpiano_pf:
+        chk_vib_pf = st.checkbox(
+            "Includi verifica alle vibrazioni calpestio (EN 1995-1-1 § 7.3: f₁ ≥ 8,0 Hz e a ≤ 1,5 mm/kN)",
+            value=True,
+            key="chk_vib_pf"
+        )
+    else:
+        chk_vib_pf = False
 
     st.markdown("#### Resistenza al Fuoco")
     classe_fuoco_pf = st.selectbox("Requisito Antincendio (carbonizzazione su 3 lati: intradosso + fianchi)", ["R 0", "R 30", "R 60", "R 90"], key="pf_fuoco")
@@ -5755,15 +5910,19 @@ with tab_pf:
         comune_finale_pf = comune_pf if comune_pf else place_pf
         luogo_str_pf, qsk_pf, zona_vento_pf, press_vento_str_pf, zona_sismica_pf, alt_pf = estrai_parametri_ntc_da_coordinate_e_comune(lat_pf, lon_pf, comune_finale_pf, quota_manuale=quota_pf_ui)
 
-        neve_base_pf = qs_k_pf if qs_k_pf > 0.0 else qsk_pf
         g2_totale_pf = df_g2_pf["Carico [kN/m²]"].fillna(0.0).sum()
-
-        if accumulo_pf_attivo and neve_base_pf > 0:
-            mu_pf_calc = min(2.0 if tipo_ost_pf == "Parapetto" else 4.0, max(0.8, 2.0 * h_ost_pf / neve_base_pf))
-            carico_neve_finale_pf = mu_pf_calc * neve_base_pf
+        if is_interpiano_pf:
+            neve_base_pf = 0.0
+            mu_pf_calc = 0.0
+            carico_neve_finale_pf = 0.0
         else:
-            mu_pf_calc = 0.8
-            carico_neve_finale_pf = neve_base_pf
+            neve_base_pf = qs_k_pf if qs_k_pf > 0.0 else qsk_pf
+            if accumulo_pf_attivo and neve_base_pf > 0:
+                mu_pf_calc = min(2.0 if tipo_ost_pf == "Parapetto" else 4.0, max(0.8, 2.0 * h_ost_pf / neve_base_pf))
+                carico_neve_finale_pf = mu_pf_calc * neve_base_pf
+            else:
+                mu_pf_calc = 0.8
+                carico_neve_finale_pf = neve_base_pf
 
         st.success(f"📍 Località rilevata: {luogo_str_pf}  \n🌍 Azione Sismica: **{zona_sismica_pf}** | 💨 Vento: **{zona_vento_pf} ({press_vento_str_pf})**")
 
@@ -5858,10 +6017,10 @@ with tab_pf:
             tau_d = (1.5 * V_ed_kN * 1000.0) / (b_mm * h_mm * k_cr_pf)
             check_slu = (sigma_m <= f_md_pf) and (tau_d <= f_vd_pf)
 
-            # Frecce SLE sul singolo travetto con psi2 da Tabella 2.5.I NTC 2018
-            q_G_tr = ((peso_proprio_g1_pf + g2_totale_pf) * i_t) / 1000.0
-            q_Q_es_tr = (q_k_pf * i_t) / 1000.0
-            q_Q_nv_tr = (carico_neve_finale_pf * i_t) / 1000.0
+            # Frecce SLE sul singolo travetto — carichi in kN/m = N/mm
+            q_G_tr = (peso_proprio_g1_pf + g2_totale_pf) * i_t
+            q_Q_es_tr = q_k_pf * i_t
+            q_Q_nv_tr = carico_neve_finale_pf * i_t
             EI = E_mean_pf * I_y
 
             w_camp_G = max(0.0, (5.0 * q_G_tr * L_mm**4) / (384.0 * EI) - (q_G_tr * (L_sx_mm**2 + L_dx_mm**2) * L_mm**2) / (32.0 * EI))
@@ -5897,6 +6056,15 @@ with tab_pf:
                 w_dx_fin = w_dx_G * (1.0 + k_def_pf) + w_dx_Q_es * (1.0 + psi2_q_pf * k_def_pf) + w_dx_Q_nv * (1.0 + psi2_neve_pf * k_def_pf)
                 check_dx = (w_dx_inst <= (2.0 * L_dx_mm / limite_w_inst_pf_ui)) and (w_dx_fin <= lim_dx_fin_mm) and (w_dx_fin <= (2.0 * L_dx_mm / limite_w_netfin_pf_ui))
 
+            # Verifica Vibrazioni (EN 1995-1-1 § 7.3)
+            massa_kg_m2_pf = max(10.0, ((peso_proprio_g1_pf + g2_totale_pf) * 1000.0) / 9.81)
+            EI_1m_pf = EI / i_t
+            EI_l_Nm_pf = EI_1m_pf / 1e6
+            f1_hz_pf = (math.pi / (2.0 * (L**2))) * math.sqrt(EI_l_Nm_pf / massa_kg_m2_pf)
+            b_eff_m_pf = max(i_t, 1.0)
+            a_mm_kN_pf = (1000.0 * (L_mm**3)) / (48.0 * EI_1m_pf * b_eff_m_pf) if EI_1m_pf > 0 else 999.0
+            check_vib_pf = ((f1_hz_pf >= 8.0) and (a_mm_kN_pf <= 1.50)) if (is_interpiano_pf and chk_vib_pf) else True
+
             check_fuoco = True
             sigma_m_fi = 0.0
             b_fi = b_mm
@@ -5918,7 +6086,7 @@ with tab_pf:
                     sigma_m_fi = M_ed_fi / W_y_fi
                     check_fuoco = sigma_m_fi <= f_md_fi
 
-            if check_slu and check_camp and check_sx and check_dx and check_fuoco:
+            if check_slu and check_camp and check_sx and check_dx and check_vib_pf and check_fuoco:
                 travetto_idoneo = tr
                 break
 
@@ -5928,7 +6096,7 @@ with tab_pf:
             reazione_appoggio_pf = max(R_A_max, R_B_max)
 
             st.success(f"✅ **Solaio Platform Frame Ottimizzato Trovato:** {travetto_idoneo['nome']} a interasse **{interasse_travetti_ui:.1f} cm** ({classe_legno_pf_ui})")
-            st.write(f"Peso proprio strutturale travetti (G1): **{peso_proprio_g1_pf:.2f} kN/m²** | Reazione max appoggio (SLU): **{reazione_appoggio_pf:.2f} kN/m**")
+            st.write(f"Tipologia: **{tipo_solaio_pf_ui}** | Peso proprio strutturale travetti (G1): **{peso_proprio_g1_pf:.2f} kN/m²** | Reazione max appoggio (SLU): **{reazione_appoggio_pf:.2f} kN/m**")
 
             c_pf_r1, c_pf_r2, c_pf_r3 = st.columns(3)
             with c_pf_r1:
@@ -5936,12 +6104,13 @@ with tab_pf:
                 st.write(f"$M_{{Ed,max}}$ = **{M_ed_kNm:.2f} kNm** | $\\sigma_{{m,d}}$ = **{sigma_m:.2f} MPa** (Lim. {f_md_pf:.2f} MPa)")
                 st.write(f"$V_{{Ed,max}}$ = **{V_ed_kN:.2f} kN** | $\\tau_d$ = **{tau_d:.2f} MPa** (Lim. {f_vd_pf:.2f} MPa)")
             with c_pf_r2:
-                st.markdown("#### Verifica Frecce (SLE)")
+                st.markdown("#### Verifiche SLE e Vibrazioni")
                 st.write(f"**Campata:** $w_{{inst}}$ = **{w_camp_inst:.2f} mm** | $w_{{fin}}$ = **{w_camp_fin:.2f} mm** (Lim. {lim_camp_fin:.1f} mm)")
                 if L_sx > 0:
                     st.write(f"**Sbalzo Sx:** $w_{{fin}}$ = **{w_sx_fin:.2f} mm** (Lim. {lim_sx_fin_mm:.1f} mm)")
                 if L_dx > 0:
                     st.write(f"**Sbalzo Dx:** $w_{{fin}}$ = **{w_dx_fin:.2f} mm** (Lim. {lim_dx_fin_mm:.1f} mm)")
+                st.write(f"**Vibrazioni:** $f_1$ = **{f1_hz_pf:.2f} Hz** (≥ 8,0 Hz) | $a$ = **{a_mm_kN_pf:.2f} mm/kN** (≤ 1,50)")
             with c_pf_r3:
                 st.markdown("#### Verifica Antincendio")
                 if classe_fuoco_pf == "R 0":
@@ -5960,6 +6129,7 @@ with tab_pf:
 
             dati_pf_record = {
                 'nome_solaio': nome_completo_pf,
+                'tipo_solaio': tipo_solaio_pf_ui,
                 'luogo': luogo_str_pf, 'zona_sismica': zona_sismica_pf,
                 'zona_vento': zona_vento_pf, 'pressione_vento': press_vento_str_pf,
                 'cat_uso_codice': info_cat_pf['codice'], 'cat_uso_label': info_cat_pf['label'],
@@ -5974,6 +6144,7 @@ with tab_pf:
                 'sigma_m': sigma_m, 'f_md': f_md_pf, 'tau_d': tau_d, 'f_vd': f_vd_pf,
                 'w_inst': w_camp_inst, 'w_fin': w_camp_fin,
                 'lim_inst_mm': lim_camp_inst, 'lim_fin_mm': lim_camp_fin,
+                'f1_hz': f1_hz_pf, 'a_mm_kN': a_mm_kN_pf,
                 'd_ef': d_ef_pf, 'b_fi': b_fi, 'h_fi': h_fi,
                 'sigma_m_fi': sigma_m_fi, 'f_md_fi': f_md_fi,
                 'reazione_appoggio': reazione_appoggio_pf
