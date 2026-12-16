@@ -628,6 +628,8 @@ def carica_database_comuni_ntc2018() -> Dict[str, Dict]:
                     "a_g": float(r.get("a_g", p_info.get("a_g", 0.12))),
                     "F_0": float(r.get("F_0", p_info.get("F_0", 2.45))),
                     "T_C_star": float(r.get("T_C_star", p_info.get("T_C_star", 0.30))),
+                    "zona_sismica": str(r.get("zona_sismica", "")).strip(),
+                    "zona_sismica_descrizione": str(r.get("zona_sismica_descrizione", "")).strip(),
                 }
         except Exception:
             pass
@@ -814,8 +816,9 @@ def estrai_parametri_ntc_da_comune(
     a_g = float(rec["a_g"])
     F_0 = float(rec["F_0"])
     T_C_star = float(rec["T_C_star"])
-    zona_sism_base = classifica_zona_sismica_da_ag(a_g)
+    zona_sism_base = rec.get("zona_sismica_descrizione") or classifica_zona_sismica_da_ag(a_g)
     zona_sismica_str = f"{zona_sism_base} [ag={a_g:.3f}g | F0={F_0:.2f} | Tc*={T_C_star:.2f}s]"
+```[cite: 18]
 
     istat_tag = f"ISTAT {rec['codice_istat']}" if not str(rec["codice_istat"]).startswith("PROV-") else f"Prov. {rec['provincia']}"
     luogo_aggiornato = (
