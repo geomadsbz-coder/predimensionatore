@@ -56,6 +56,7 @@ def azzera_dati(modulo="tutto"):
         "carico_aggiuntivo": 0.0,
         "qsk_man_ui": 0.0,
         "vento_man_ui": 0.0,
+        "categoria_esposizione_ui": "Categoria III (Suburbana / Industriale)",
         "accumulo_neve_attivo": False,
         "h_ostacolo_neve": 0.0,
     }
@@ -71,6 +72,7 @@ def azzera_dati(modulo="tutto"):
         "g2_carport": 0.0,
         "neve_cp_man": 0.0,
         "vento_cp_man": 0.0,
+        "categoria_esposizione_cp_ui": "Categoria III (Suburbana / Industriale)",
     }
 
     zero_solai_travi = {
@@ -89,7 +91,7 @@ def azzera_dati(modulo="tutto"):
             "tipo_copertura_ui", "cat_strutt", "tipo_travatura",
             "num_appoggi", "pos_arcarecci", "tipo_isolante",
             "spessore_panni_", "impianto_fv", "carico_aggiuntivo",
-            "qsk_man_ui", "vento_man_ui", "accumulo_neve_attivo",
+            "qsk_man_ui", "vento_man_ui", "categoria_esposizione_ui", "accumulo_neve_attivo",
             "tipo_ostacolo_neve", "h_ostacolo_neve",
             "tipo_isolante_parete", "spessore_parete_",
             "classe_fuoco_ui", "classe_servizio_ui",
@@ -98,7 +100,7 @@ def azzera_dati(modulo="tutto"):
         "xlam": ("xlam_", "_xlam", "_xlam_ui", "tipo_solaio_xlam_ui", "chk_vib_xlam", "cat_uso_xlam_ui", "carichi_g2_xlam", "q_k_xlam", "qs_k_xlam", "chk_acc_xlam", "tipo_ost_xlam", "h_ost_xlam"),
         "pf": ("pf_", "_pf", "_pf_ui", "tipo_solaio_pf_ui", "chk_vib_pf", "cat_uso_pf_ui", "interasse_travetti_ui", "classe_legno_pf_ui", "carichi_g2_pf", "q_k_pf", "qs_k_pf", "chk_acc_pf", "tipo_ost_pf", "h_ost_pf"),
         "travi": ("trave_", "travi_", "_trave", "_travi", "_tr", "_tr_ui", "num_campate_tr", "campata_tr_"),
-        "carport": ("cp_", "carport_", "_cp", "_cp_ui", "tipo_terreno_ui"),
+        "carport": ("cp_", "carport_", "_cp", "_cp_ui", "tipo_terreno_ui", "categoria_esposizione_cp_ui"),
     }
 
     # Elimina risultati salvati del modulo (o di tutti i moduli)
@@ -328,6 +330,302 @@ def estrai_parametri_ntc_da_coordinate_e_comune(lat, lon, comune_input=""):
 
 
 # ==============================================================================
+# MOTORE ANALITICO NTC 2018 § 3.3 (VENTO) E § 3.4 (NEVE - COEFF. FORMA mu1)
+# ==============================================================================
+
+OPZIONI_CATEGORIA_ESPOSIZIONE_NTC = [
+    "Categoria I (Costa / Mare aperto)",
+    "Categoria II (Aperta campagna)",
+    "Categoria III (Suburbana / Industriale)",
+    "Categoria IV (Urbana)",
+    "Categoria V (Centro metropolitano)",
+]
+
+PARAMETRI_ESPOSIZIONE_NTC2018 = {
+    "Categoria I":   {"kr": 0.17, "z0": 0.01, "zmin": 2.0,  "desc": "Categoria I (Costa / Mare aperto)"},
+    "Categoria II":  {"kr": 0.19, "z0": 0.05, "zmin": 4.0,  "desc": "Categoria II (Aperta campagna)"},
+    "Categoria III": {"kr": 0.20, "z0": 0.10, "zmin": 5.0,  "desc": "Categoria III (Suburbana / Industriale)"},
+    "Categoria IV":  {"kr": 0.22, "z0": 0.30, "zmin": 8.0,  "desc": "Categoria IV (Urbana)"},
+    "Categoria V":   {"kr": 0.23, "z0": 0.70, "zmin": 12.0, "desc": "Categoria V (Centro metropolitano)"},
+}
+
+TABELLA_3_3_I_VENTO = {
+    1: {"nome": "Zona 1", "vb0": 25.0, "a0": 1000.0, "ka": 0.010},
+    2: {"nome": "Zona 2", "vb0": 25.0, "a0": 750.0,  "ka": 0.015},
+    3: {"nome": "Zona 3", "vb0": 27.0, "a0": 500.0,  "ka": 0.020},
+    4: {"nome": "Zona 4", "vb0": 28.0, "a0": 500.0,  "ka": 0.020},
+    5: {"nome": "Zona 5", "vb0": 28.0, "a0": 750.0,  "ka": 0.015},
+    6: {"nome": "Zona 6", "vb0": 28.0, "a0": 500.0,  "ka": 0.020},
+    7: {"nome": "Zona 7", "vb0": 28.0, "a0": 500.0,  "ka": 0.020},
+    8: {"nome": "Zona 8", "vb0": 30.0, "a0": 500.0,  "ka": 0.020},
+    9: {"nome": "Zona 9", "vb0": 31.0, "a0": 500.0,  "ka": 0.020},
+}
+
+
+def calcola_mu1_neve_ntc2018(angolo_falda_deg):
+    """
+    Calcola il coefficiente di forma della copertura mu_1(alpha) secondo NTC 2018 § 3.4.5 (Tabella 3.4.II):
+      - 0° <= alpha <= 30°  -> mu_1 = 0.80
+      - 30° < alpha < 60°   -> mu_1 = 0.80 * (60 - alpha) / 30
+      - alpha >= 60°        -> mu_1 = 0.00
+    """
+    alpha = abs(float(angolo_falda_deg))
+    if alpha <= 30.0:
+        return 0.80
+    elif alpha < 60.0:
+        return round(0.80 * (60.0 - alpha) / 30.0, 4)
+    else:
+        return 0.00
+
+
+def determina_zona_vento_ntc2018(comune="", luogo_rilevato="", lat=46.4983, lon=11.3548):
+    """
+    Individua la Zona Vento (1 ÷ 9) e i relativi parametri (vb0, a0, ka) secondo
+    NTC 2018 § 3.3.1 - Tabella 3.3.I su tutte le 107 province italiane e isole minori.
+    """
+    raw = f" {comune} {luogo_rilevato} ".lower()
+    testo = re.sub(r"[,;/\-]", " ", raw)
+    tokens = set(re.findall(r"[a-zàèéìòù']+", testo))
+    sigle_parentesi = set(re.findall(r"\(([a-z]{2})\)", raw))
+
+    # Zona 9: Pantelleria, Lampedusa e Linosa (Isole Pelagie)
+    if (
+        any(k in testo for k in ("pantelleria", "lampedusa", "linosa", "pelagie"))
+        or (36.7 <= lat <= 37.0 and 11.8 <= lon <= 12.1)
+        or (35.4 <= lat <= 35.6 and 12.5 <= lon <= 12.7)
+    ):
+        return 9, TABELLA_3_3_I_VENTO[9]
+
+    # Zona 8: Isole minori (escluse Sicilia e Sardegna) e mare aperto
+    isole_zona_8 = (
+        "portoferraio", "isola d'elba", "elba", "capoliveri", "porto azzurro", "marciana",
+        "rio marina", "campo nell'elba", "giglio", "capraia", "giannutri", "pianosa", "gorgona",
+        "capri", "anacapri", "ischia", "casamicciola", "forio", "lacco ameno", "barano", "serrara",
+        "procida", "ponza", "ventotene", "lipari", "salina", "vulcano", "stromboli", "panarea",
+        "filicudi", "alicudi", "eolie", "favignana", "levanzo", "marettimo", "egadi",
+        "ustica", "tremiti", "la maddalena", "caprera", "carloforte", "sant'antioco"
+    )
+    if any(k in testo for k in isole_zona_8):
+        return 8, TABELLA_3_3_I_VENTO[8]
+
+    # Zona 7: Liguria (GE, IM, SP, SV)
+    prov_z7 = (
+        "liguria", "genova", "imperia", "la spezia", "savona",
+        "sanremo", "ventimiglia", "bordighera", "albenga", "alassio", "finale ligure",
+        "varazze", "rapallo", "chiavari", "sestri levante", "lavagna", "sarzana", "lerici"
+    )
+    sigle_z7 = {"ge", "im", "sp", "sv"}
+    if any(k in testo for k in prov_z7) or (tokens & sigle_z7) or (sigle_parentesi & sigle_z7):
+        return 7, TABELLA_3_3_I_VENTO[7]
+
+    # Zona 6: Sardegna occidentale/meridionale (CA, CI, VS, OR, SU) e Provincia di Trieste (TS)
+    prov_z6 = (
+        "trieste", "muggia", "duino", "aurisina", "sgonico", "monrupino",
+        "cagliari", "oristano", "carbonia", "iglesias", "sanluri", "villacidro",
+        "medio campidano", "sud sardegna", "quartu sant'elena", "selargius", "assemini",
+        "capoterra", "monserrato", "sestu", "guspini", "serramanna", "terralba", "cabras", "bosa"
+    )
+    sigle_z6 = {"ts", "ca", "ci", "vs", "or", "su"}
+    if any(k in testo for k in prov_z6) or (tokens & sigle_z6) or (sigle_parentesi & sigle_z6):
+        return 6, TABELLA_3_3_I_VENTO[6]
+
+    # Zona 5: Sardegna orientale/settentrionale (NU, OG, SS, OT)
+    prov_z5 = (
+        "sardegna", "nuoro", "sassari", "olbia", "tempio", "ogliastra", "tortoli", "lanusei",
+        "alghero", "porto torres", "ozieri", "siniscola", "macomer", "arzachena", "budoni", "san teodoro"
+    )
+    sigle_z5 = {"nu", "og", "ss", "ot"}
+    if any(k in testo for k in prov_z5) or (tokens & sigle_z5) or (sigle_parentesi & sigle_z5):
+        return 5, TABELLA_3_3_I_VENTO[5]
+
+    # Zona 4: Sicilia (AG, CL, CT, EN, ME, PA, RG, SR, TP) e Provincia di Reggio Calabria (RC)
+    prov_z4 = (
+        "sicilia", "agrigento", "caltanissetta", "catania", "enna", "messina",
+        "palermo", "ragusa", "siracusa", "trapani", "reggio calabria", "reggio di calabria",
+        "marsala", "mazara del vallo", "alcamo", "castelvetrano", "gela", "nissoria",
+        "vittoria", "modica", "scicli", "pozzallo", "augusta", "avola", "noto", "lentini",
+        "acireale", "paterno", "misterbianco", "caltagirone", "adrano", "giarre", "taormina",
+        "milazzo", "barcellona pozzo di gotto", "bagheria", "carini", "partinico", "termini imerese",
+        "cefalu", "sciacca", "licata", "canicatti", "gioia tauro", "palmi", "sidereo", "locri", "villa san giovanni"
+    )
+    sigle_z4 = {"ag", "cl", "ct", "en", "me", "pa", "rg", "sr", "tp", "rc"}
+    if any(k in testo for k in prov_z4) or (tokens & sigle_z4) or (sigle_parentesi & sigle_z4):
+        return 4, TABELLA_3_3_I_VENTO[4]
+
+    # Zona 3: Toscana, Marche, Umbria, Lazio, Abruzzo, Molise, Puglia, Campania, Basilicata, Calabria (escl. RC)
+    prov_z3 = (
+        "toscana", "arezzo", "firenze", "grosseto", "livorno", "lucca", "massa", "carrara",
+        "pisa", "pistoia", "prato", "siena",
+        "marche", "ancona", "ascoli piceno", "fermo", "macerata", "pesaro", "urbino",
+        "umbria", "perugia", "terni",
+        "lazio", "frosinone", "latina", "rieti", "roma", "viterbo",
+        "abruzzo", "l'aquila", "aquila", "chieti", "pescara", "teramo",
+        "molise", "campobasso", "isernia",
+        "puglia", "bari", "barletta", "andria", "trani", "brindisi", "foggia", "lecce", "taranto",
+        "campania", "avellino", "benevento", "caserta", "napoli", "salerno",
+        "basilicata", "matera", "potenza",
+        "calabria", "catanzaro", "cosenza", "crotone", "vibo valentia",
+        "empoli", "scandicci", "sesto fiorentino", "viareggio", "capannori", "montecatini",
+        "pontedera", "cascina", "piombino", "follonica", "poggibonsi",
+        "senigallia", "jesi", "fabriano", "osimo", "fano", "civitanova marche", "san benedetto del tronto",
+        "foligno", "citta di castello", "spoleto", "gubbio", "orvieto", "narni",
+        "guidonia", "fiumicino", "pomezia", "tivoli", "anzio", "velletri", "civitavecchia",
+        "aprilia", "terracina", "formia", "cassino", "sora",
+        "avezzano", "sulmona", "lanciano", "vasto", "termoli",
+        "altamura", "molfetta", "bitonto", "cerignola", "manfredonia", "san severo",
+        "giugliano", "torre del greco", "pozzuoli", "castellammare", "aversa",
+        "battipaglia", "scafati", "cava de' tirreni", "lamezia terme", "rende", "corigliano", "rossano"
+    )
+    sigle_z3 = {
+        "ar", "fi", "gr", "li", "lu", "ms", "pi", "pt", "po", "si",
+        "an", "ap", "fm", "mc", "pu",
+        "pg", "tr",
+        "fr", "lt", "ri", "rm", "vt",
+        "aq", "ch", "pe", "te",
+        "cb", "is",
+        "ba", "bt", "br", "fg", "le", "ta",
+        "av", "bn", "ce", "na", "sa",
+        "mt", "pz",
+        "cz", "cs", "kr", "vv"
+    }
+    if any(k in testo for k in prov_z3) or (tokens & sigle_z3) or (sigle_parentesi & sigle_z3):
+        return 3, TABELLA_3_3_I_VENTO[3]
+
+    # Zona 1: Valle d'Aosta, Piemonte, Lombardia, Trentino-Alto Adige, Veneto, Friuli-VG (escl. TS), Emilia-Romagna
+    prov_z1 = (
+        "valle d'aosta", "aosta",
+        "piemonte", "alessandria", "asti", "biella", "cuneo", "novara", "torino",
+        "verbano", "cusio", "ossola", "vercelli",
+        "lombardia", "bergamo", "brescia", "como", "cremona", "lecco", "lodi",
+        "mantova", "milano", "monza", "brianza", "pavia", "sondrio", "varese",
+        "trentino", "alto adige", "sudtirol", "südtirol", "bolzano", "bozen", "trento",
+        "veneto", "belluno", "padova", "rovigo", "treviso", "venezia", "verona", "vicenza",
+        "friuli", "gorizia", "pordenone", "udine",
+        "emilia", "romagna", "bologna", "ferrara", "forli", "cesena", "modena",
+        "parma", "piacenza", "ravenna", "reggio emilia", "reggio nell'emilia", "rimini",
+        "appiano", "frangarto", "caldar", "merano", "bressanone", "brunico", "vipiteno",
+        "laives", "egna", "ortisei", "selva di val gardena", "corvara", "dobbiaco",
+        "san candido", "silandro", "males", "rovereto", "pergine", "riva del garda",
+        "cles", "cavalese", "predazzo", "moena", "canazei", "madonna di campiglio",
+        "cortina", "feltre", "treviglio", "claut", "tolmezzo", "gemona", "cividale",
+        "bassano del grappa", "schio", "thiene", "asiago", "domodossola", "verbania",
+        "alba", "bra", "mondovi", "saluzzo", "savigliano", "fossano", "ivrea",
+        "pinerolo", "chieri", "moncalieri", "collegno", "rivoli", "susa", "bardonecchia",
+        "sestriere", "courmayeur", "chiavenna", "tirano", "bormio", "livigno",
+        "desenzano", "montichiari", "lumezzane", "darfo", "edolo", "ponte di legno",
+        "cantu", "erba", "merate", "imola", "casalecchio", "carpi", "sassuolo",
+        "formigine", "castelfranco emilia", "vignola", "mirandola", "faenza", "lugo",
+        "cervia", "riccione", "cattolica", "fidenza", "salsomaggiore", "fiorenzuola",
+        "voghera", "vigevano", "crema", "casalmaggiore", "seregno", "lissone", "desio",
+        "cesano maderno", "sesto san giovanni", "cinisello", "legnano", "rho", "gallarate",
+        "busto arsizio", "saronno", "borgomanero", "arona", "casale monferrato", "tortona",
+        "novi ligure", "acqui terme", "villafranca di verona", "legnago", "san bonifacio",
+        "bussolengo", "peschiera", "mestre", "chioggia", "san dona di piave", "portogruaro",
+        "jesolo", "cittadella", "abano terme", "este", "monselice", "adria", "monfalcone",
+        "cento", "comacchio"
+    )
+    sigle_z1 = {
+        "ao",
+        "al", "at", "bi", "cn", "no", "to", "vb", "vc",
+        "bg", "bs", "co", "cr", "lc", "lo", "mn", "mi", "mb", "pv", "so", "va",
+        "bz", "tn",
+        "bl", "pd", "ro", "tv", "ve", "vr", "vi",
+        "go", "pn", "ud",
+        "bo", "fe", "fc", "mo", "pr", "pc", "ra", "re", "rn"
+    }
+    if any(k in testo for k in prov_z1) or (tokens & sigle_z1) or (sigle_parentesi & sigle_z1):
+        return 1, TABELLA_3_3_I_VENTO[1]
+
+    # Fallback geografico da latitudine / longitudine
+    if 8.0 <= lon <= 10.0 and 38.8 <= lat <= 41.3:
+        if lat < 40.0 or lon < 9.1:
+            return 6, TABELLA_3_3_I_VENTO[6]
+        return 5, TABELLA_3_3_I_VENTO[5]
+    if 36.6 <= lat <= 38.4 and 12.3 <= lon <= 15.7:
+        return 4, TABELLA_3_3_I_VENTO[4]
+    if lat >= 44.0:
+        return 1, TABELLA_3_3_I_VENTO[1]
+    return 3, TABELLA_3_3_I_VENTO[3]
+
+
+def calcola_pressione_vento_ntc2018(
+    comune="",
+    quota_slm=0.0,
+    altezza_z=10.0,
+    categoria_esposizione="Categoria III (Suburbana / Industriale)",
+    luogo_rilevato="",
+    lat=46.4983,
+    lon=11.3548,
+    ct=1.0,
+    cd=1.0,
+    cr=1.0,
+):
+    """
+    Calcola la pressione cinetica di picco del vento q_p(z) [kN/m²] secondo NTC 2018 § 3.3:
+      - Zona Vento (1 ÷ 9) e parametri vb0, a0, ka da Tabella 3.3.I
+      - Coefficiente di altitudine ca = 1 per as <= a0; ca = 1 + ka * (as - a0) per as > a0
+      - Velocità base di riferimento vb = vb0 * ca * cr
+      - Pressione cinetica di riferimento qb = 0.5 * rho * vb^2  (rho = 1.25 kg/m³)
+      - Coefficiente di esposizione ce(z) = kr^2 * ct * ln(z/z0) * [7 + ct * ln(z/z0)] per z >= zmin
+      - Pressione cinetica di picco qp(z) = qb * ce(z) * cd  [kN/m²]
+    """
+    zona_id, z_info = determina_zona_vento_ntc2018(comune=comune, luogo_rilevato=luogo_rilevato, lat=lat, lon=lon)
+    vb0 = z_info["vb0"]
+    a0 = z_info["a0"]
+    ka = z_info["ka"]
+
+    a_s = max(0.0, float(quota_slm))
+    if a_s <= a0:
+        ca = 1.0
+    else:
+        ca = 1.0 + ka * ((a_s - a0) / 1000.0)
+
+    vb = vb0 * ca * float(cr)
+    rho = 1.25  # kg/m³ (NTC 2018 § 3.3.6)
+    qb_kpa = (0.5 * rho * (vb ** 2)) / 1000.0
+
+    # Risoluzione categoria di esposizione (Tabella 3.3.II)
+    cat_key = "Categoria III"
+    cat_in = str(categoria_esposizione or "")
+    for k_cat in ("Categoria V", "Categoria IV", "Categoria III", "Categoria II", "Categoria I"):
+        if k_cat.lower() in cat_in.lower():
+            cat_key = k_cat
+            break
+    exp_p = PARAMETRI_ESPOSIZIONE_NTC2018[cat_key]
+    kr = exp_p["kr"]
+    z0 = exp_p["z0"]
+    zmin = exp_p["zmin"]
+
+    z_eff = max(float(altezza_z), zmin)
+    ln_term = math.log(z_eff / z0)
+    ce = (kr ** 2) * float(ct) * ln_term * (7.0 + float(ct) * ln_term)
+
+    qp_kpa = qb_kpa * ce * float(cd)
+
+    zona_label = f"{z_info['nome']} (vb,0={vb0:.0f} m/s | vb={vb:.2f} m/s)"
+    return {
+        "zona_id": zona_id,
+        "zona_nome": z_info["nome"],
+        "zona_label": zona_label,
+        "vb0": round(vb0, 2),
+        "a0": a0,
+        "ka": ka,
+        "ca": round(ca, 4),
+        "vb": round(vb, 2),
+        "qb": round(qb_kpa, 3),
+        "categoria_esposizione": exp_p["desc"],
+        "kr": kr,
+        "z0": z0,
+        "zmin": zmin,
+        "z_rif": round(float(altezza_z), 2),
+        "z_eff": round(z_eff, 2),
+        "ce": round(ce, 3),
+        "qp": round(qp_kpa, 2),
+        "qp_exact": round(qp_kpa, 3),
+    }
+
+
+# ==============================================================================
 # MODULO GEOMETRIA TELAIO (FALDE SIMMETRICHE E ASIMMETRICHE)
 # ==============================================================================
 @dataclass
@@ -488,19 +786,31 @@ def esegui_calcolo_deterministico(dati_geo):
     lat = dati_geo.get('latitudine', 46.4983)
     lon = dati_geo.get('longitudine', 11.3548)
     comune = dati_geo.get('comune', '')
-    
-    luogo_str, qsk_calc, zona_vento, press_vento_str, zona_sismica, altitudine_stimata = estrai_parametri_ntc_da_coordinate_e_comune(lat, lon, comune)
-    
+    quota_man = dati_geo.get('quota_altimetrica', None)
+    cat_esposizione_in = dati_geo.get('categoria_esposizione', 'Categoria III (Suburbana / Industriale)')
+    z_rif_vento = max(float(h_colmo), float(h_gronda), 2.0)
+
+    luogo_str, qsk_calc, zona_vento, press_vento_str, zona_sismica, altitudine_stimata, dettagli_vento = estrai_parametri_ntc_da_coordinate_e_comune(
+        lat,
+        lon,
+        comune,
+        quota_manuale=quota_man,
+        altezza_z=z_rif_vento,
+        categoria_esposizione=cat_esposizione_in,
+        return_dettagli_vento=True,
+    )
+
     qsk = dati_geo.get('qsk_manuale', 0.0)
     if qsk <= 0.0:
         qsk = qsk_calc
-        
+
     pressione_vento_man = dati_geo.get('vento_manuale', 0.0)
     if pressione_vento_man > 0.0:
         pressione_vento = pressione_vento_man
-        press_vento_str = f"{pressione_vento} kN/mq (Manuale)"
+        press_vento_str = f"{pressione_vento:.2f} kN/mq (Manuale)"
     else:
-        pressione_vento = float(press_vento_str.split()[0])
+        pressione_vento = float(dettagli_vento["qp"])
+        press_vento_str = f"{pressione_vento:.2f} kN/mq (ce={dettagli_vento['ce']:.2f}, z={dettagli_vento['z_eff']:.1f}m)"
     
     spessore_cop = str(dati_geo.get('spessore_pannello', ''))
     tipo_cop = str(dati_geo.get('tipo_isolante', ''))
@@ -579,15 +889,22 @@ def esegui_calcolo_deterministico(dati_geo):
     ml_baraccatura_timpani_tot = ml_baraccatura_timpani_singolo * 2
     ml_tot_baraccatura = ml_baraccatura_long_tot + ml_baraccatura_timpani_tot
 
+    # Coefficiente di forma neve mu_1(alpha) secondo NTC 2018 § 3.4.5 - Tabella 3.4.II
+    inc_sx_eff = float(dati_geo.get('inclinazione_sx_gradi', geom_telaio.get('angolo_sx_deg', 0.0)))
+    inc_dx_eff = float(dati_geo.get('inclinazione_dx_gradi', geom_telaio.get('angolo_dx_deg', 0.0)))
+    mu1_sx = calcola_mu1_neve_ntc2018(inc_sx_eff)
+    mu1_dx = calcola_mu1_neve_ntc2018(inc_dx_eff) if tipo_copertura != "Mono-falda" else mu1_sx
+    mu1_base = max(mu1_sx, mu1_dx) if tipo_copertura != "Mono-falda" else mu1_sx
+
     tipo_ostacolo = dati_geo.get('tipo_ostacolo_neve', 'Nessuno')
     h_ostacolo = dati_geo.get('h_ostacolo_neve', 0.0)
-    mu_neve = 0.8
-    peso_vol_neve = 2.0 
+    mu_neve = mu1_base
+    peso_vol_neve = 2.0
     if tipo_ostacolo == "Parapetto":
-        mu_neve = max(0.8, min(2.0, peso_vol_neve * h_ostacolo / qsk)) if qsk > 0 else 0.8
+        mu_neve = max(mu1_base, min(2.0, peso_vol_neve * h_ostacolo / qsk)) if qsk > 0 else mu1_base
     elif tipo_ostacolo == "Edificio adiacente più alto":
-        mu_neve = max(0.8, min(4.0, peso_vol_neve * h_ostacolo / qsk)) if qsk > 0 else 0.8
-    
+        mu_neve = max(mu1_base, min(4.0, peso_vol_neve * h_ostacolo / qsk)) if qsk > 0 else mu1_base
+
     q_s_eff = mu_neve * qsk
 
     g1, g2 = 0.15, 0.25
@@ -922,8 +1239,19 @@ def esegui_calcolo_deterministico(dati_geo):
         "mq_intumescente": f"{mq_acciaio} mq",
         "dettaglio_verniciatura": f"Primer + Intumescente {classe_fuoco}" if "R 0" not in classe_fuoco else "Nessun trattamento antincendio richiesto (R0)",
         "note_tecniche": f"Calcolo esatto NTC 2018 con verifica antincendio ({classe_fuoco}) e {classe_servizio}. L={luce_totale}m, H_truss={H_truss:.2f}m.",
-        "mu_neve": round(mu_neve, 2),
+        "mu1_neve_base": round(mu1_base, 3),
+        "mu1_neve_sx": round(mu1_sx, 3),
+        "mu1_neve_dx": round(mu1_dx, 3),
+        "mu_neve": round(mu_neve, 3),
         "q_s_eff": round(q_s_eff, 2),
+        "vento_dettagli": dettagli_vento,
+        "categoria_esposizione": dettagli_vento["categoria_esposizione"],
+        "vento_vb0": dettagli_vento["vb0"],
+        "vento_ca": dettagli_vento["ca"],
+        "vento_vb": dettagli_vento["vb"],
+        "vento_qb": dettagli_vento["qb"],
+        "vento_ce": dettagli_vento["ce"],
+        "vento_qp": round(pressione_vento, 2),
         "tipo_ostacolo_neve": tipo_ostacolo,
         "geometria_telaio": geom_telaio,
         "is_asimmetrico": geom_telaio["is_asimmetrico"],
@@ -1584,11 +1912,29 @@ def genera_word_report(dati, distinta, logistica):
     
     doc.add_heading('1. Parametri Geometrici, Climatici, Sismici e di Configurazione', level=1)
     doc.add_paragraph(f"Località / Comune: {dati.get('luogo', 'N.D.')}")
+    mu1_b = dati.get('mu1_neve_base', 0.80)
+    mu_eff_w = dati.get('mu_neve', mu1_b)
     if dati.get('tipo_ostacolo_neve', 'Nessuno') != 'Nessuno':
-        doc.add_paragraph(f"Carico Neve base (qsk): {dati.get('qsk', 1.5)} kN/m² | Coeff. di forma (μ): {dati.get('mu_neve', 0.8):.2f} | q_s accumulo: {dati.get('q_s_eff', 1.5):.2f} kN/m² ({dati.get('tipo_ostacolo_neve')})")
+        doc.add_paragraph(
+            f"Carico Neve (NTC 2018 § 3.4): q_sk = {dati.get('qsk', 1.5):.2f} kN/m² | "
+            f"Coeff. forma falda μ_1(α) = {mu1_b:.2f} | Coeff. accumulo μ = {mu_eff_w:.2f} ({dati.get('tipo_ostacolo_neve')}) -> "
+            f"Carico neve copertura q_s = {dati.get('q_s_eff', 1.5):.2f} kN/m²"
+        )
     else:
-        doc.add_paragraph(f"Carico Neve (qsk): {dati.get('qsk', 1.5)} kN/m²")
-    doc.add_paragraph(f"Zona Vento: {dati.get('zona_vento', 'N.D.')} | Pressione: {dati.get('pressione_vento', 'N.D.')}")
+        doc.add_paragraph(
+            f"Carico Neve (NTC 2018 § 3.4): q_sk = {dati.get('qsk', 1.5):.2f} kN/m² | "
+            f"Coeff. di forma falda μ_1(α) = {mu1_b:.2f} -> Carico neve copertura q_s = {dati.get('q_s_eff', round(mu1_b * dati.get('qsk', 1.5), 2)):.2f} kN/m²"
+        )
+    vd = dati.get('vento_dettagli', {})
+    if vd:
+        doc.add_paragraph(
+            f"Azione del Vento (NTC 2018 § 3.3): {dati.get('zona_vento', 'N.D.')} | "
+            f"c_a = {vd.get('ca', 1.0):.3f} | q_b = {vd.get('qb', 0.0):.3f} kN/m² | "
+            f"{vd.get('categoria_esposizione', 'Categoria III')} | z_rif = {vd.get('z_eff', 10.0):.2f} m | "
+            f"c_e(z) = {vd.get('ce', 1.0):.3f} -> Pressione cinetica di picco q_p(z) = {dati.get('pressione_vento', 'N.D.')}"
+        )
+    else:
+        doc.add_paragraph(f"Zona Vento: {dati.get('zona_vento', 'N.D.')} | Pressione: {dati.get('pressione_vento', 'N.D.')}")
     doc.add_paragraph(f"Azione Sismica: {dati.get('zona_sismica', 'N.D.')}")
     doc.add_paragraph(f"Dimensioni Edificio: Lunghezza {dati.get('lunghezza_edificio', 0.0)} m | Larghezza {dati.get('luce_totale', 0.0)} m")
     if dati.get('tipo_copertura') == "Mono-falda":
@@ -4221,17 +4567,44 @@ def calcola_qsk_ntc_da_comune_e_quota(comune, quota_slm, luogo_rilevato="", qsk_
 
 _orig_estrai_parametri_ntc = estrai_parametri_ntc_da_coordinate_e_comune
 
-def estrai_parametri_ntc_da_coordinate_e_comune(lat, lon, comune, quota_manuale=None):
-    luogo_str, qsk_orig, zona_vento, press_vento_str, zona_sismica, _ = _orig_estrai_parametri_ntc(lat, lon, comune)
+def estrai_parametri_ntc_da_coordinate_e_comune(
+    lat,
+    lon,
+    comune,
+    quota_manuale=None,
+    altezza_z=10.0,
+    categoria_esposizione=None,
+    return_dettagli_vento=False,
+):
+    luogo_str, qsk_orig, _, _, zona_sismica, _ = _orig_estrai_parametri_ntc(lat, lon, comune)
     if quota_manuale is None:
         quota_eff = float(st.session_state.get("quota_cantiere_ui", 0.0))
     else:
         quota_eff = float(quota_manuale)
 
+    if categoria_esposizione is None:
+        cat_esp_eff = st.session_state.get("categoria_esposizione_ui", "Categoria III (Suburbana / Industriale)")
+    else:
+        cat_esp_eff = categoria_esposizione
+
     qsk_calcolato, zona_neve = calcola_qsk_ntc_da_comune_e_quota(comune, quota_eff, luogo_str, qsk_orig)
+    dettagli_vento = calcola_pressione_vento_ntc2018(
+        comune=comune,
+        quota_slm=quota_eff,
+        altezza_z=altezza_z,
+        categoria_esposizione=cat_esp_eff,
+        luogo_rilevato=luogo_str,
+        lat=lat,
+        lon=lon,
+    )
+    zona_vento_ntc = dettagli_vento["zona_label"]
+    press_vento_str = f"{dettagli_vento['qp']:.2f} kN/mq"
+
     luogo_base = re.sub(r"\s*(?:-\s*Alt\.\s*stimata:|\|\s*Quota:).*$", "", str(luogo_str)).strip()
     luogo_aggiornato = f"{luogo_base} | Quota: {quota_eff:.0f} m s.l.m. ({zona_neve})"
-    return luogo_aggiornato, qsk_calcolato, zona_vento, press_vento_str, zona_sismica, quota_eff
+    if return_dettagli_vento:
+        return luogo_aggiornato, qsk_calcolato, zona_vento_ntc, press_vento_str, zona_sismica, quota_eff, dettagli_vento
+    return luogo_aggiornato, qsk_calcolato, zona_vento_ntc, press_vento_str, zona_sismica, quota_eff
 def calcola_posizione_controventi_dettagliata(
     n_campate: int,
     interasse_telai: float,
@@ -4745,8 +5118,8 @@ with tab_principale:
 
     testo_commerciale = st.text_area("Incolla qui le note del progetto o il capitolato:", height=100, value="", key="testo_commerciale")
 
-    st.markdown("### 📍 Localizzazione Cantiere (Google Maps, Comune e Quota Altimetrica)")
-    col_loc1, col_loc2, col_loc3 = st.columns([2, 1, 1])
+    st.markdown("### 📍 Localizzazione Cantiere (Google Maps, Comune, Quota e Esposizione Vento)")
+    col_loc1, col_loc2, col_loc3, col_loc4 = st.columns([1.6, 1.0, 0.8, 1.2])
     with col_loc1:
         maps_url_ui = st.text_input("Incolla il link di Google Maps del cantiere:", value="", key="maps_url_ui")
     with col_loc2:
@@ -4754,6 +5127,14 @@ with tab_principale:
         comune_cantiere_ui = st.text_input("Comune di installazione", value=luogo_estratto_url, key="comune_cantiere_ui")
     with col_loc3:
         quota_cantiere_ui = st.number_input("Quota altimetrica s.l.m. (m)", min_value=0.0, max_value=4500.0, value=0.0, step=10.0, key="quota_cantiere_ui")
+    with col_loc4:
+        categoria_esposizione_ui = st.selectbox(
+            "Categoria Esposizione Vento (Tab. 3.3.II)",
+            OPZIONI_CATEGORIA_ESPOSIZIONE_NTC,
+            index=2,
+            key="categoria_esposizione_ui",
+            help="NTC 2018 § 3.3.7: Cat. I (costa/mare), Cat. II (aperta campagna), Cat. III (suburbana/industriale), Cat. IV (urbana), Cat. V (centro metropolitano)."
+        )
 
     st.markdown("### 📐 Dimensioni Geometriche dell'Edificio (Modificabili)")
     st.markdown("#### 📐 Campate Longitudinali e Sbalzi Arcarecci in Testata")
@@ -4979,6 +5360,7 @@ with tab_principale:
                 'tipo_ostacolo_neve': tipo_ostacolo_neve, 'h_ostacolo_neve': h_ostacolo_neve,
                 'latitudine': lat_estratta, 'longitudine': lon_estratta, 'comune': comune_finale,
                 'quota_altimetrica': quota_cantiere_ui,
+                'categoria_esposizione': categoria_esposizione_ui,
                 'classe_fuoco': classe_fuoco_ui,
                 'classe_servizio': classe_servizio_ui
             }
@@ -5113,9 +5495,9 @@ with tab_principale:
         c1.metric("Località / Comune", dati.get("luogo", "N.D."))
         
         if dati.get('tipo_ostacolo_neve', 'Nessuno') != "Nessuno":
-            c2.metric("Neve con Accumulo (qs)", f"{dati.get('q_s_eff', 1.5):.2f} kN/m²", f"qsk={dati.get('qsk')} | μ={dati.get('mu_neve'):.2f}")
+            c2.metric("Neve con Accumulo (qs)", f"{dati.get('q_s_eff', 1.5):.2f} kN/m²", f"qsk={dati.get('qsk')} | μ={dati.get('mu_neve', 0.8):.2f} (μ1={dati.get('mu1_neve_base', 0.8):.2f})")
         else:
-            c2.metric("Carico Neve (qsk)", f"{dati.get('qsk', 1.5)} kN/m²", "μ = 0.8")
+            c2.metric("Neve Copertura (qs)", f"{dati.get('q_s_eff', dati.get('qsk', 1.5)):.2f} kN/m²", f"qsk={dati.get('qsk')} | μ1(α)={dati.get('mu1_neve_base', 0.8):.2f}")
             
         c3.metric("Zona Vento", dati.get("zona_vento", "N.D."))
         c4.metric("Pressione Vento", dati.get("pressione_vento", "N.D."))
@@ -6539,8 +6921,8 @@ with tab_carport:
     
     st.info(f"Tipologia Selezionata: **{mod_data['tipo']}** | Forma Base: **{mod_data['forma']}**")
 
-    st.markdown("### 📍 Localizzazione Cantiere Carport (Google Maps, Comune e Quota Altimetrica)")
-    col_c_loc1, col_c_loc2, col_c_loc3 = st.columns([2, 1, 1])
+    st.markdown("### 📍 Localizzazione Cantiere Carport (Google Maps, Comune, Quota e Esposizione Vento)")
+    col_c_loc1, col_c_loc2, col_c_loc3, col_c_loc4 = st.columns([1.6, 1.0, 0.8, 1.2])
     with col_c_loc1:
         maps_url_cp = st.text_input("Incolla il link di Google Maps del cantiere (Carport):", value="", key="maps_url_cp")
     with col_c_loc2:
@@ -6548,6 +6930,13 @@ with tab_carport:
         comune_cp = st.text_input("Comune di installazione (Carport)", value=luogo_estratto_cp, key="comune_cp")
     with col_c_loc3:
         quota_cp_ui = st.number_input("Quota altimetrica s.l.m. (m)", min_value=0.0, max_value=4500.0, value=0.0, step=10.0, key="quota_cp_ui")
+    with col_c_loc4:
+        categoria_esposizione_cp_ui = st.selectbox(
+            "Categoria Esposizione Vento (Tab. 3.3.II)",
+            OPZIONI_CATEGORIA_ESPOSIZIONE_NTC,
+            index=2,
+            key="categoria_esposizione_cp_ui",
+        )
 
     col_g_c1, col_g_c2, col_g_c3 = st.columns(3)
     with col_g_c1:
@@ -6587,7 +6976,14 @@ with tab_carport:
     if btn_calc_carport:
         lat_cp, lon_cp, place_cp = estrai_dati_da_url_maps(maps_url_cp)
         comune_finale_cp = comune_cp if comune_cp else place_cp
-        luogo_str_cp, qsk_cp, zona_vento_cp, press_vento_str_cp, zona_sismica_cp, alt_cp = estrai_parametri_ntc_da_coordinate_e_comune(lat_cp, lon_cp, comune_finale_cp, quota_manuale=quota_cp_ui)
+        luogo_str_cp, qsk_cp, zona_vento_cp, press_vento_str_cp, zona_sismica_cp, alt_cp = estrai_parametri_ntc_da_coordinate_e_comune(
+            lat_cp,
+            lon_cp,
+            comune_finale_cp,
+            quota_manuale=quota_cp_ui,
+            altezza_z=max(2.0, float(mod_data.get('h_first', 4.5))),
+            categoria_esposizione=categoria_esposizione_cp_ui,
+        )
         
         pressione_vento_cp_val = float(press_vento_str_cp.split()[0])
         neve_effettiva = neve_carport if neve_carport > 0.0 else qsk_cp
