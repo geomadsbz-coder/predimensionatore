@@ -555,6 +555,11 @@ _COMUNI_NTC2018_RAW = [
 ]
 
 
+def _contiene_parola(testo: str, chiave: str) -> bool:
+    """True solo se `chiave` compare come parola/espressione intera (evita 'bra' in 'bracciano')."""
+    return re.search(r"(?<![a-zà-ù])" + re.escape(chiave) + r"(?![a-zà-ù])", testo) is not None
+
+
 def _normalizza_nome_comune(testo: str) -> str:
     s = str(testo or "").strip().lower()
     s = unicodedata.normalize("NFD", s)
@@ -563,6 +568,7 @@ def _normalizza_nome_comune(testo: str) -> str:
     return s
 
 
+@st.cache_data(show_spinner=False)
 def carica_database_comuni_ntc2018() -> Dict[str, Dict]:
     """
     Carica il database nazionale dei Comuni Italiani (ISTAT + NTC 2018).
@@ -1022,15 +1028,16 @@ PARAMETRI_ESPOSIZIONE_NTC2018 = {
 }
 
 TABELLA_3_3_I_VENTO = {
-    1: {"nome": "Zona 1", "vb0": 25.0, "a0": 1000.0, "ka": 0.010},
-    2: {"nome": "Zona 2", "vb0": 25.0, "a0": 750.0,  "ka": 0.015},
-    3: {"nome": "Zona 3", "vb0": 27.0, "a0": 500.0,  "ka": 0.020},
-    4: {"nome": "Zona 4", "vb0": 28.0, "a0": 500.0,  "ka": 0.020},
-    5: {"nome": "Zona 5", "vb0": 28.0, "a0": 750.0,  "ka": 0.015},
-    6: {"nome": "Zona 6", "vb0": 28.0, "a0": 500.0,  "ka": 0.020},
-    7: {"nome": "Zona 7", "vb0": 28.0, "a0": 500.0,  "ka": 0.020},
-    8: {"nome": "Zona 8", "vb0": 30.0, "a0": 500.0,  "ka": 0.020},
-    9: {"nome": "Zona 9", "vb0": 31.0, "a0": 500.0,  "ka": 0.020},
+    # NTC 2018 Tab. 3.3.I — vb0 [m/s], a0 [m], ks [-]  (ca = 1 + ks*(as/a0 - 1))
+    1: {"nome": "Zona 1", "vb0": 25.0, "a0": 1000.0, "ks": 0.40},
+    2: {"nome": "Zona 2", "vb0": 25.0, "a0": 750.0,  "ks": 0.45},
+    3: {"nome": "Zona 3", "vb0": 27.0, "a0": 500.0,  "ks": 0.37},
+    4: {"nome": "Zona 4", "vb0": 28.0, "a0": 500.0,  "ks": 0.36},
+    5: {"nome": "Zona 5", "vb0": 28.0, "a0": 750.0,  "ks": 0.40},
+    6: {"nome": "Zona 6", "vb0": 28.0, "a0": 500.0,  "ks": 0.36},
+    7: {"nome": "Zona 7", "vb0": 28.0, "a0": 1000.0, "ks": 0.54},
+    8: {"nome": "Zona 8", "vb0": 30.0, "a0": 1500.0, "ks": 0.50},
+    9: {"nome": "Zona 9", "vb0": 31.0, "a0": 500.0,  "ks": 0.32},
 }
 
 
@@ -1062,7 +1069,7 @@ def determina_zona_vento_ntc2018(comune="", luogo_rilevato="", lat=46.4983, lon=
 
     # Zona 9: Pantelleria, Lampedusa e Linosa (Isole Pelagie)
     if (
-        any(k in testo for k in ("pantelleria", "lampedusa", "linosa", "pelagie"))
+        any(_contiene_parola(testo, k) for k in ("pantelleria", "lampedusa", "linosa", "pelagie"))
         or (36.7 <= lat <= 37.0 and 11.8 <= lon <= 12.1)
         or (35.4 <= lat <= 35.6 and 12.5 <= lon <= 12.7)
     ):
@@ -1077,7 +1084,7 @@ def determina_zona_vento_ntc2018(comune="", luogo_rilevato="", lat=46.4983, lon=
         "filicudi", "alicudi", "eolie", "favignana", "levanzo", "marettimo", "egadi",
         "ustica", "tremiti", "la maddalena", "caprera", "carloforte", "sant'antioco"
     )
-    if any(k in testo for k in isole_zona_8):
+    if any(_contiene_parola(testo, k) for k in isole_zona_8):
         return 8, TABELLA_3_3_I_VENTO[8]
 
     # Zona 7: Liguria (GE, IM, SP, SV)
@@ -1087,7 +1094,7 @@ def determina_zona_vento_ntc2018(comune="", luogo_rilevato="", lat=46.4983, lon=
         "varazze", "rapallo", "chiavari", "sestri levante", "lavagna", "sarzana", "lerici"
     )
     sigle_z7 = {"ge", "im", "sp", "sv"}
-    if any(k in testo for k in prov_z7) or (tokens & sigle_z7) or (sigle_parentesi & sigle_z7):
+    if any(_contiene_parola(testo, k) for k in prov_z7) or (sigle_parentesi & sigle_z7):
         return 7, TABELLA_3_3_I_VENTO[7]
 
     # Zona 6: Sardegna occidentale/meridionale (CA, CI, VS, OR, SU) e Provincia di Trieste (TS)
@@ -1098,7 +1105,7 @@ def determina_zona_vento_ntc2018(comune="", luogo_rilevato="", lat=46.4983, lon=
         "capoterra", "monserrato", "sestu", "guspini", "serramanna", "terralba", "cabras", "bosa"
     )
     sigle_z6 = {"ts", "ca", "ci", "vs", "or", "su"}
-    if any(k in testo for k in prov_z6) or (tokens & sigle_z6) or (sigle_parentesi & sigle_z6):
+    if any(_contiene_parola(testo, k) for k in prov_z6) or (sigle_parentesi & sigle_z6):
         return 6, TABELLA_3_3_I_VENTO[6]
 
     # Zona 5: Sardegna orientale/settentrionale (NU, OG, SS, OT)
@@ -1107,7 +1114,7 @@ def determina_zona_vento_ntc2018(comune="", luogo_rilevato="", lat=46.4983, lon=
         "alghero", "porto torres", "ozieri", "siniscola", "macomer", "arzachena", "budoni", "san teodoro"
     )
     sigle_z5 = {"nu", "og", "ss", "ot"}
-    if any(k in testo for k in prov_z5) or (tokens & sigle_z5) or (sigle_parentesi & sigle_z5):
+    if any(_contiene_parola(testo, k) for k in prov_z5) or (sigle_parentesi & sigle_z5):
         return 5, TABELLA_3_3_I_VENTO[5]
 
     # Zona 4: Sicilia (AG, CL, CT, EN, ME, PA, RG, SR, TP) e Provincia di Reggio Calabria (RC)
@@ -1121,7 +1128,7 @@ def determina_zona_vento_ntc2018(comune="", luogo_rilevato="", lat=46.4983, lon=
         "cefalu", "sciacca", "licata", "canicatti", "gioia tauro", "palmi", "sidereo", "locri", "villa san giovanni"
     )
     sigle_z4 = {"ag", "cl", "ct", "en", "me", "pa", "rg", "sr", "tp", "rc"}
-    if any(k in testo for k in prov_z4) or (tokens & sigle_z4) or (sigle_parentesi & sigle_z4):
+    if any(_contiene_parola(testo, k) for k in prov_z4) or (sigle_parentesi & sigle_z4):
         return 4, TABELLA_3_3_I_VENTO[4]
 
     # Zona 3: Toscana, Marche, Umbria, Lazio, Abruzzo, Molise, Puglia, Campania, Basilicata, Calabria (escl. RC)
@@ -1160,7 +1167,7 @@ def determina_zona_vento_ntc2018(comune="", luogo_rilevato="", lat=46.4983, lon=
         "mt", "pz",
         "cz", "cs", "kr", "vv"
     }
-    if any(k in testo for k in prov_z3) or (tokens & sigle_z3) or (sigle_parentesi & sigle_z3):
+    if any(_contiene_parola(testo, k) for k in prov_z3) or (sigle_parentesi & sigle_z3):
         return 3, TABELLA_3_3_I_VENTO[3]
 
     # Zona 1: Valle d'Aosta, Piemonte, Lombardia, Trentino-Alto Adige, Veneto, Friuli-VG (escl. TS), Emilia-Romagna
@@ -1205,7 +1212,7 @@ def determina_zona_vento_ntc2018(comune="", luogo_rilevato="", lat=46.4983, lon=
         "go", "pn", "ud",
         "bo", "fe", "fc", "mo", "pr", "pc", "ra", "re", "rn"
     }
-    if any(k in testo for k in prov_z1) or (tokens & sigle_z1) or (sigle_parentesi & sigle_z1):
+    if any(_contiene_parola(testo, k) for k in prov_z1) or (sigle_parentesi & sigle_z1):
         return 1, TABELLA_3_3_I_VENTO[1]
 
     # Fallback geografico da latitudine / longitudine
@@ -1249,13 +1256,19 @@ def calcola_pressione_vento_ntc2018(
         zona_id, z_info = determina_zona_vento_ntc2018(comune=comune, luogo_rilevato=luogo_rilevato, lat=lat, lon=lon)
     vb0 = z_info["vb0"]
     a0 = z_info["a0"]
-    ka = z_info["ka"]
+    ka = z_info["ks"]  # coefficiente ks NTC 2018 (chiave "ka" mantenuta in output per compatibilità)
 
     a_s = max(0.0, float(quota_slm))
+    avviso_quota = ""
     if a_s <= a0:
         ca = 1.0
+    elif a_s <= 1500.0:
+        ca = 1.0 + ka * (a_s / a0 - 1.0)
     else:
-        ca = 1.0 + ka * ((a_s - a0) / 1000.0)
+        # NTC 2018 § 3.3.1: oltre 1500 m servono dati locali documentati.
+        # Si estrapola la formula (cautelativo) e si segnala l'avviso.
+        ca = 1.0 + ka * (a_s / a0 - 1.0)
+        avviso_quota = "ATTENZIONE: quota > 1500 m s.l.m. — vb da giustificare con dati locali (NTC 2018 § 3.3.1)"
 
     vb = vb0 * ca * float(cr)
     rho = 1.25  # kg/m³ (NTC 2018 § 3.3.6)
@@ -1299,6 +1312,7 @@ def calcola_pressione_vento_ntc2018(
         "ce": round(ce, 3),
         "qp": round(qp_kpa, 2),
         "qp_exact": round(qp_kpa, 3),
+        "avviso_quota": avviso_quota,
     }
 
 
@@ -5232,13 +5246,23 @@ def calcola_qsk_ntc_da_comune_e_quota(comune, quota_slm, luogo_rilevato="", qsk_
     sigle_parentesi = set(re.findall(r"\(([a-z]{2})\)", f" {comune} {luogo_rilevato} ".lower()))
 
     zona_neve = None
-    if any(k in testo for k in prov_zona_1_alpina) or (tokens & set(sigle_1_alpina)) or (sigle_parentesi & set(sigle_1_alpina)):
+    try:
+        _nome = re.sub(r"\([A-Za-z]{2}\)", "", str(comune or "")).strip()
+        _m = re.search(r"\(([A-Za-z]{2})\)", str(comune or ""))
+        _key = f"{_normalizza_nome_comune(_nome)}__{_m.group(1).upper() if _m else ''}"
+        if _key in DATABASE_COMUNI_NTC2018:
+            zona_neve = DATABASE_COMUNI_NTC2018[_key]["zona_neve"]
+    except NameError:
+        pass
+    if zona_neve:
+        pass
+    elif any(_contiene_parola(testo, k) for k in prov_zona_1_alpina) or (sigle_parentesi & set(sigle_1_alpina)):
         zona_neve = "Zona I - Alpina"
-    elif any(k in testo for k in prov_zona_1_med) or (tokens & set(sigle_1_med)) or (sigle_parentesi & set(sigle_1_med)):
+    elif any(_contiene_parola(testo, k) for k in prov_zona_1_med) or (sigle_parentesi & set(sigle_1_med)):
         zona_neve = "Zona I - Mediterranea"
-    elif any(k in testo for k in prov_zona_2) or (tokens & set(sigle_2)) or (sigle_parentesi & set(sigle_2)):
+    elif any(_contiene_parola(testo, k) for k in prov_zona_2) or (sigle_parentesi & set(sigle_2)):
         zona_neve = "Zona II"
-    elif any(k in testo for k in prov_zona_3) or (tokens & set(sigle_3)) or (sigle_parentesi & set(sigle_3)):
+    elif any(_contiene_parola(testo, k) for k in prov_zona_3) or (sigle_parentesi & set(sigle_3)):
         zona_neve = "Zona III"
     else:
         if qsk_fallback >= 1.45:
@@ -5490,6 +5514,34 @@ def calcola_posizione_controventi(*args, **kwargs):
         res["capacita_singola_campata_kn"],
         criterio_full,
     )
+
+
+def estrai_portanza_da_pdf(file_pdf):
+    """
+    Estrae dalla relazione geotecnica (PDF) un valore di capacità portante in kN/m².
+    Riconosce kN/m², kPa, daN/cm² (x100), kg/cm² (x98.1) e MPa (x1000).
+    Restituisce None se non trova un valore plausibile (10–2000 kN/m²): in quel caso
+    l'App usa il valore generico scelto dall'utente. Il valore va sempre verificato.
+    """
+    try:
+        lettore = PyPDF2.PdfReader(file_pdf)
+        testo = " ".join((pg.extract_text() or "") for pg in lettore.pages)
+    except Exception:
+        return None
+    testo = testo.replace(",", ".")
+    fattori = [
+        (r"kn\s*/\s*m(?:2|²|q)", 1.0), (r"kpa", 1.0),
+        (r"dan\s*/\s*cm(?:2|²|q)", 100.0), (r"kg\s*/\s*cm(?:2|²|q)", 98.1),
+        (r"mpa", 1000.0),
+    ]
+    parole = r"(?:portanza|capacit[aà]\s+portante|q\s*lim|q\s*amm|q_?r|resistenza\s+(?:di\s+progetto|del\s+terreno))"
+    for unita, k in fattori:
+        m = re.search(parole + r"[^0-9]{0,60}?(\d+(?:\.\d+)?)\s*" + unita, testo, re.IGNORECASE)
+        if m:
+            val = float(m.group(1)) * k
+            if 10.0 <= val <= 2000.0:
+                return round(val, 1)
+    return None
 
 
 # --- INIZIO APPLICAZIONE STREAMLIT ---
@@ -6067,7 +6119,9 @@ with tab_principale:
                             if testo_risposta.startswith("```json"): testo_risposta = testo_risposta[7:]
                             if testo_risposta.startswith("```"): testo_risposta = testo_risposta[3:]
                             if testo_risposta.endswith("```"): testo_risposta = testo_risposta[:-3]
-                            dati = json.loads(testo_risposta.strip())
+                            _ia = json.loads(testo_risposta.strip())
+                            # Affidabilità: dall'IA si accettano SOLO note descrittive, mai parametri di calcolo
+                            dati = {"note_tecniche": str(_ia.get("note_tecniche", ""))[:2000]} if isinstance(_ia, dict) else {}
                             dati.update(dati_base)
                             risultati_strutturali = esegui_calcolo_deterministico(dati)
                             dati.update(risultati_strutturali)
@@ -6467,8 +6521,8 @@ with tab_xlam:
         f"📘 **{info_cat_xlam['note']}** | Carico tabellare $q_k$ = **{info_cat_xlam['qk']:.2f} kN/m²** | "
         f"Carico concentrato $Q_k$ = **{info_cat_xlam['Qk_conc']:.2f} kN** | "
         f"Carico orizzontale $H_k$ = **{info_cat_xlam['Hk_lin']:.2f} kN/m** | "
-        f"Coeff. combinazione (Tab. 2.5.I): $\psi_0 = {info_cat_xlam['psi0']:.2f}$, "
-        f"$\psi_1 = {info_cat_xlam['psi1']:.2f}$, $\psi_2 = {info_cat_xlam['psi2']:.2f}$"
+        f"Coeff. combinazione (Tab. 2.5.I): $\\psi_0 = {info_cat_xlam['psi0']:.2f}$, "
+        f"$\\psi_1 = {info_cat_xlam['psi1']:.2f}$, $\\psi_2 = {info_cat_xlam['psi2']:.2f}$"
     )
     if abs(float(q_k_xlam) - float(info_cat_xlam["qk"])) > 1e-3 and info_cat_xlam["codice"] != "Personalizzato":
         st.info(f"ℹ️ Valore manuale $q_k$ = **{q_k_xlam:.2f} kN/m²** applicato (valore tabellare {info_cat_xlam['codice']}: {info_cat_xlam['qk']:.2f} kN/m²).")
@@ -6537,7 +6591,7 @@ with tab_xlam:
         G_90 = 50.0
         f_mk = 24.0
         f_rk = 1.10
-        gamma_m = 1.25
+        gamma_m = 1.45  # NTC 2018 Tab. 4.4.III — lamellare/XLAM
         k_mod = 0.80
         f_md = f_mk * k_mod / gamma_m
         f_rd = f_rk * k_mod / gamma_m
@@ -6904,8 +6958,8 @@ with tab_pf:
         f"📘 **{info_cat_pf['note']}** | Carico tabellare $q_k$ = **{info_cat_pf['qk']:.2f} kN/m²** | "
         f"Carico concentrato $Q_k$ = **{info_cat_pf['Qk_conc']:.2f} kN** | "
         f"Carico orizzontale $H_k$ = **{info_cat_pf['Hk_lin']:.2f} kN/m** | "
-        f"Coeff. combinazione (Tab. 2.5.I): $\psi_0 = {info_cat_pf['psi0']:.2f}$, "
-        f"$\psi_1 = {info_cat_pf['psi1']:.2f}$, $\psi_2 = {info_cat_pf['psi2']:.2f}$"
+        f"Coeff. combinazione (Tab. 2.5.I): $\\psi_0 = {info_cat_pf['psi0']:.2f}$, "
+        f"$\\psi_1 = {info_cat_pf['psi1']:.2f}$, $\\psi_2 = {info_cat_pf['psi2']:.2f}$"
     )
     if abs(float(q_k_pf) - float(info_cat_pf["qk"])) > 1e-3 and info_cat_pf["codice"] != "Personalizzato":
         st.info(f"ℹ️ Valore manuale $q_k$ = **{q_k_pf:.2f} kN/m²** applicato (valore tabellare {info_cat_pf['codice']}: {info_cat_pf['qk']:.2f} kN/m²).")
@@ -7492,8 +7546,8 @@ with tab_travi:
             else:
                 f_mk = float(classe_legno[2:4])
                 E_legno = 11500.0 if classe_legno == "GL24h" else (12600.0 if classe_legno == "GL28h" else (13000.0 if classe_legno == "GL30h" else 13700.0))
-                f_md = (f_mk * 0.8) / 1.25
-                f_vd = (3.5 * 0.8) / 1.25  # f_vk = 3.5 MPa per GLh (EN 14080)
+                f_md = (f_mk * 0.8) / 1.45  # gamma_M = 1.45 NTC 2018 Tab. 4.4.III
+                f_vd = (3.5 * 0.8) / 1.45  # f_vk = 3.5 MPa per GLh (EN 14080)
                 k_def_legno = 1.6          # fattore deformazione viscosa finale (1 + 0.8*0.75)
 
                 sez_trovata = None
