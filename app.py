@@ -818,7 +818,6 @@ def estrai_parametri_ntc_da_comune(
     T_C_star = float(rec["T_C_star"])
     zona_sism_base = rec.get("zona_sismica_descrizione") or classifica_zona_sismica_da_ag(a_g)
     zona_sismica_str = f"{zona_sism_base} [ag={a_g:.3f}g | F0={F_0:.2f} | Tc*={T_C_star:.2f}s]"
-```[cite: 18]
 
     istat_tag = f"ISTAT {rec['codice_istat']}" if not str(rec["codice_istat"]).startswith("PROV-") else f"Prov. {rec['provincia']}"
     luogo_aggiornato = (
