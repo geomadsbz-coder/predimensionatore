@@ -1670,7 +1670,13 @@ def esegui_calcolo_deterministico(dati_geo):
 
     # --- CALCOLO TRAVI PRINCIPALI INTERNE ---
     q_ed_portale = interasse * q_tot_copertura_mq
-    luce_campata = luce_totale / (num_appoggi - 1) if num_appoggi >= 3 else luce_totale
+    # Luce di calcolo della trave di falda:
+    # - se num_appoggi >= 3: campata tra appoggi (es. gronda - colmo - gronda)
+    # - se num_appoggi == 2: esplicita L_trave_m (default = luce_totale, modificabile da dati_geo)
+    L_trave_m = float(dati_geo.get('L_trave_m', dati_geo.get('luce_trave_falda', luce_totale)))
+    if L_trave_m <= 0.0:
+        L_trave_m = luce_totale
+    luce_campata = (luce_totale / (num_appoggi - 1)) if num_appoggi >= 3 else L_trave_m
 
     if num_appoggi == 3:
         # Trave continua a 2 campate: momento negativo su appoggio centrale q*L^2/8 e reazione centrale 1.25*q*L
@@ -1801,21 +1807,29 @@ def esegui_calcolo_deterministico(dati_geo):
         travi_testata_acciaio_out = "Reticolare di testata (sezione ridotta -15%)"
 
     else:
-        b_legno_cm = 20 + (fuoco_add * 2 if "R 0" not in classe_fuoco else 0)
+        # Sovraspessore una tantum sulle dimensioni finali per resistenza al fuoco (evita doppie maggiorazioni)
+        sovraspessore_fuoco_cm = (fuoco_add * 2) if "R 0" not in classe_fuoco else 0
+        b_legno_cm = 20
         w_req_cm3 = (m_ed * 1e6) / f_md_trave
         h_legno_cm = int((6 * w_req_cm3 / b_legno_cm) ** 0.5)
         h_legno_cm = max(44, ((h_legno_cm + 3) // 4) * 4)
-        if "R 0" not in classe_fuoco:
-            h_legno_cm += fuoco_add * 2
 
-        q_trave_sle = interasse * (g1 + g2 + 0.5 * q_s_eff)
+        # NTC 2018 Tab. 2.5.I: combinazione quasi permanente neve -> psi2 = 0.0 per quota <= 1000 m, 0.2 per quota > 1000 m
+        psi2_neve_sle = 0.20 if altitudine_stimata > 1000.0 else 0.00
+        q_trave_sle = interasse * (g1 + g2 + psi2_neve_sle * q_s_eff)
+        # E_legno_val è in daN/cm² (1150 daN/cm² -> 1150 * 0.00981 ≈ 1128.15 kN/cm²; per coerenza con MPa/10 = kN/cm²: E_kncm2 = E_legno_val * 0.981)
+        E_kncm2 = E_legno_val * 0.981
         limite_freccia_trave_cm = (luce_campata * 100.0) / 250.0
         while True:
             I_tr_cm4 = (b_legno_cm * (h_legno_cm ** 3)) / 12.0
-            w_tr_sle_cm = ((5.0 * (q_trave_sle / 100.0) * (luce_campata * 100.0)**4) / (384.0 * (E_legno_val * 10.0) * I_tr_cm4))
+            w_tr_sle_cm = ((5.0 * (q_trave_sle / 100.0) * (luce_campata * 100.0)**4) / (384.0 * E_kncm2 * I_tr_cm4))
             if w_tr_sle_cm <= limite_freccia_trave_cm or h_legno_cm >= 180:
                 break
             h_legno_cm += 4
+
+        # Applicazione una tantum del sovraspessore fuoco sulle dimensioni finali
+        b_legno_cm += sovraspessore_fuoco_cm
+        h_legno_cm += sovraspessore_fuoco_cm
 
         w_el_req_cm3 = (m_ed * 100.0) / 33.8
         if w_el_req_cm3 > 3500: profilo_acciaio = "IPE 600 / HEB 500"
@@ -1826,16 +1840,17 @@ def esegui_calcolo_deterministico(dati_geo):
         h_cap_cm = max(80, ((int(h_legno_cm * 1.2) + 4) // 5) * 5)
         profilo_cap = f"Trave a T rovescia precompressa altezza {h_cap_cm} cm"
 
-        travi_legno_out = f"Base {b_legno_cm} cm x Altezza {h_legno_cm} cm (GL24h, SLE ≤ L/250)"
+        travi_legno_out = f"Base {b_legno_cm} cm x Altezza {h_legno_cm} cm (GL24h, SLE ≤ L/250, fuoco +{sovraspessore_fuoco_cm}cm)"
         travi_acciaio_out = f"Profilo {profilo_acciaio} S355JR"
         travi_cap_out = profilo_cap
 
         w_req_testata_cm3 = (m_ed_testata * 1e6) / f_md_trave
-        b_testata_legno = 16 + (fuoco_add * 2 if "R 0" not in classe_fuoco else 0)
+        b_testata_legno = 16
         h_testata_legno = int((6 * w_req_testata_cm3 / b_testata_legno) ** 0.5)
         h_testata_legno = max(24, ((h_testata_legno + 3) // 4) * 4)
-        if "R 0" not in classe_fuoco: h_testata_legno += fuoco_add * 2
-        travi_testata_legno_out = f"Base {b_testata_legno} cm x Altezza {h_testata_legno} cm (GL24h)"
+        b_testata_legno += sovraspessore_fuoco_cm
+        h_testata_legno += sovraspessore_fuoco_cm
+        travi_testata_legno_out = f"Base {b_testata_legno} cm x Altezza {h_testata_legno} cm (GL24h, fuoco +{sovraspessore_fuoco_cm}cm)"
 
         w_el_req_testata = (m_ed_testata * 100.0) / 33.8
         if w_el_req_testata > 1000: profilo_testata_acc = "IPE 400"
@@ -1844,7 +1859,6 @@ def esegui_calcolo_deterministico(dati_geo):
         elif w_el_req_testata > 100: profilo_testata_acc = "IPE 200"
         else: profilo_testata_acc = "IPE 160"
         travi_testata_acciaio_out = f"Profilo {profilo_testata_acc} S355JR"
-
     gamma_q_vento = 1.50
     c_pe_net_parete = 1.15
     q_w_slu = gamma_q_vento * c_pe_net_parete * pressione_vento * interasse
