@@ -195,7 +195,7 @@ PROVINCE_ITALIANE_NTC2018 = {
     "CZ": {"provincia": "Catanzaro", "regione": "Calabria", "zona_neve": "Zona III", "zona_vento": 3, "a_g": 0.242, "F_0": 2.39, "T_C_star": 0.36},
     "EN": {"provincia": "Enna", "regione": "Sicilia", "zona_neve": "Zona III", "zona_vento": 4, "a_g": 0.155, "F_0": 2.44, "T_C_star": 0.35},
     "FC": {"provincia": "Forlì-Cesena", "regione": "Emilia-Romagna", "zona_neve": "Zona I - Mediterranea", "zona_vento": 1, "a_g": 0.188, "F_0": 2.40, "T_C_star": 0.31},
-    "FE": {"provincia": "Ferrara", "regione": "Emilia-Romagna", "zona_neve": "Zona I - Mediterranea", "zona_vento": 1, "a_g": 0.118, "F_0": 2.45, "T_C_star": 0.30},
+    "FE": {"provincia": "Ferrara", "regione": "Emilia-Romagna", "zona_neve": "Zona II", "zona_vento": 1, "a_g": 0.118, "F_0": 2.45, "T_C_star": 0.30},
     "FG": {"provincia": "Foggia", "regione": "Puglia", "zona_neve": "Zona II", "zona_vento": 3, "a_g": 0.185, "F_0": 2.42, "T_C_star": 0.35},
     "FI": {"provincia": "Firenze", "regione": "Toscana", "zona_neve": "Zona II", "zona_vento": 3, "a_g": 0.132, "F_0": 2.45, "T_C_star": 0.29},
     "FM": {"provincia": "Fermo", "regione": "Marche", "zona_neve": "Zona II", "zona_vento": 3, "a_g": 0.182, "F_0": 2.42, "T_C_star": 0.32},
@@ -555,11 +555,6 @@ _COMUNI_NTC2018_RAW = [
 ]
 
 
-def _contiene_parola(testo: str, chiave: str) -> bool:
-    """True solo se `chiave` compare come parola/espressione intera (evita 'bra' in 'bracciano')."""
-    return re.search(r"(?<![a-zà-ù])" + re.escape(chiave) + r"(?![a-zà-ù])", testo) is not None
-
-
 def _normalizza_nome_comune(testo: str) -> str:
     s = str(testo or "").strip().lower()
     s = unicodedata.normalize("NFD", s)
@@ -568,7 +563,6 @@ def _normalizza_nome_comune(testo: str) -> str:
     return s
 
 
-@st.cache_data(show_spinner=False)
 def carica_database_comuni_ntc2018() -> Dict[str, Dict]:
     """
     Carica il database nazionale dei Comuni Italiani (ISTAT + NTC 2018).
@@ -1028,16 +1022,15 @@ PARAMETRI_ESPOSIZIONE_NTC2018 = {
 }
 
 TABELLA_3_3_I_VENTO = {
-    # NTC 2018 Tab. 3.3.I — vb0 [m/s], a0 [m], ks [-]  (ca = 1 + ks*(as/a0 - 1))
-    1: {"nome": "Zona 1", "vb0": 25.0, "a0": 1000.0, "ks": 0.40},
-    2: {"nome": "Zona 2", "vb0": 25.0, "a0": 750.0,  "ks": 0.45},
-    3: {"nome": "Zona 3", "vb0": 27.0, "a0": 500.0,  "ks": 0.37},
-    4: {"nome": "Zona 4", "vb0": 28.0, "a0": 500.0,  "ks": 0.36},
-    5: {"nome": "Zona 5", "vb0": 28.0, "a0": 750.0,  "ks": 0.40},
-    6: {"nome": "Zona 6", "vb0": 28.0, "a0": 500.0,  "ks": 0.36},
-    7: {"nome": "Zona 7", "vb0": 28.0, "a0": 1000.0, "ks": 0.54},
-    8: {"nome": "Zona 8", "vb0": 30.0, "a0": 1500.0, "ks": 0.50},
-    9: {"nome": "Zona 9", "vb0": 31.0, "a0": 500.0,  "ks": 0.32},
+    1: {"nome": "Zona 1", "vb0": 25.0, "a0": 1000.0, "ka": 0.010},
+    2: {"nome": "Zona 2", "vb0": 25.0, "a0": 750.0,  "ka": 0.015},
+    3: {"nome": "Zona 3", "vb0": 27.0, "a0": 500.0,  "ka": 0.020},
+    4: {"nome": "Zona 4", "vb0": 28.0, "a0": 500.0,  "ka": 0.020},
+    5: {"nome": "Zona 5", "vb0": 28.0, "a0": 750.0,  "ka": 0.015},
+    6: {"nome": "Zona 6", "vb0": 28.0, "a0": 500.0,  "ka": 0.020},
+    7: {"nome": "Zona 7", "vb0": 28.0, "a0": 500.0,  "ka": 0.020},
+    8: {"nome": "Zona 8", "vb0": 30.0, "a0": 500.0,  "ka": 0.020},
+    9: {"nome": "Zona 9", "vb0": 31.0, "a0": 500.0,  "ka": 0.020},
 }
 
 
@@ -1069,7 +1062,7 @@ def determina_zona_vento_ntc2018(comune="", luogo_rilevato="", lat=46.4983, lon=
 
     # Zona 9: Pantelleria, Lampedusa e Linosa (Isole Pelagie)
     if (
-        any(_contiene_parola(testo, k) for k in ("pantelleria", "lampedusa", "linosa", "pelagie"))
+        any(k in testo for k in ("pantelleria", "lampedusa", "linosa", "pelagie"))
         or (36.7 <= lat <= 37.0 and 11.8 <= lon <= 12.1)
         or (35.4 <= lat <= 35.6 and 12.5 <= lon <= 12.7)
     ):
@@ -1084,7 +1077,7 @@ def determina_zona_vento_ntc2018(comune="", luogo_rilevato="", lat=46.4983, lon=
         "filicudi", "alicudi", "eolie", "favignana", "levanzo", "marettimo", "egadi",
         "ustica", "tremiti", "la maddalena", "caprera", "carloforte", "sant'antioco"
     )
-    if any(_contiene_parola(testo, k) for k in isole_zona_8):
+    if any(k in testo for k in isole_zona_8):
         return 8, TABELLA_3_3_I_VENTO[8]
 
     # Zona 7: Liguria (GE, IM, SP, SV)
@@ -1094,7 +1087,7 @@ def determina_zona_vento_ntc2018(comune="", luogo_rilevato="", lat=46.4983, lon=
         "varazze", "rapallo", "chiavari", "sestri levante", "lavagna", "sarzana", "lerici"
     )
     sigle_z7 = {"ge", "im", "sp", "sv"}
-    if any(_contiene_parola(testo, k) for k in prov_z7) or (sigle_parentesi & sigle_z7):
+    if any(k in testo for k in prov_z7) or (tokens & sigle_z7) or (sigle_parentesi & sigle_z7):
         return 7, TABELLA_3_3_I_VENTO[7]
 
     # Zona 6: Sardegna occidentale/meridionale (CA, CI, VS, OR, SU) e Provincia di Trieste (TS)
@@ -1105,7 +1098,7 @@ def determina_zona_vento_ntc2018(comune="", luogo_rilevato="", lat=46.4983, lon=
         "capoterra", "monserrato", "sestu", "guspini", "serramanna", "terralba", "cabras", "bosa"
     )
     sigle_z6 = {"ts", "ca", "ci", "vs", "or", "su"}
-    if any(_contiene_parola(testo, k) for k in prov_z6) or (sigle_parentesi & sigle_z6):
+    if any(k in testo for k in prov_z6) or (tokens & sigle_z6) or (sigle_parentesi & sigle_z6):
         return 6, TABELLA_3_3_I_VENTO[6]
 
     # Zona 5: Sardegna orientale/settentrionale (NU, OG, SS, OT)
@@ -1114,7 +1107,7 @@ def determina_zona_vento_ntc2018(comune="", luogo_rilevato="", lat=46.4983, lon=
         "alghero", "porto torres", "ozieri", "siniscola", "macomer", "arzachena", "budoni", "san teodoro"
     )
     sigle_z5 = {"nu", "og", "ss", "ot"}
-    if any(_contiene_parola(testo, k) for k in prov_z5) or (sigle_parentesi & sigle_z5):
+    if any(k in testo for k in prov_z5) or (tokens & sigle_z5) or (sigle_parentesi & sigle_z5):
         return 5, TABELLA_3_3_I_VENTO[5]
 
     # Zona 4: Sicilia (AG, CL, CT, EN, ME, PA, RG, SR, TP) e Provincia di Reggio Calabria (RC)
@@ -1128,7 +1121,7 @@ def determina_zona_vento_ntc2018(comune="", luogo_rilevato="", lat=46.4983, lon=
         "cefalu", "sciacca", "licata", "canicatti", "gioia tauro", "palmi", "sidereo", "locri", "villa san giovanni"
     )
     sigle_z4 = {"ag", "cl", "ct", "en", "me", "pa", "rg", "sr", "tp", "rc"}
-    if any(_contiene_parola(testo, k) for k in prov_z4) or (sigle_parentesi & sigle_z4):
+    if any(k in testo for k in prov_z4) or (tokens & sigle_z4) or (sigle_parentesi & sigle_z4):
         return 4, TABELLA_3_3_I_VENTO[4]
 
     # Zona 3: Toscana, Marche, Umbria, Lazio, Abruzzo, Molise, Puglia, Campania, Basilicata, Calabria (escl. RC)
@@ -1167,7 +1160,7 @@ def determina_zona_vento_ntc2018(comune="", luogo_rilevato="", lat=46.4983, lon=
         "mt", "pz",
         "cz", "cs", "kr", "vv"
     }
-    if any(_contiene_parola(testo, k) for k in prov_z3) or (sigle_parentesi & sigle_z3):
+    if any(k in testo for k in prov_z3) or (tokens & sigle_z3) or (sigle_parentesi & sigle_z3):
         return 3, TABELLA_3_3_I_VENTO[3]
 
     # Zona 1: Valle d'Aosta, Piemonte, Lombardia, Trentino-Alto Adige, Veneto, Friuli-VG (escl. TS), Emilia-Romagna
@@ -1212,7 +1205,7 @@ def determina_zona_vento_ntc2018(comune="", luogo_rilevato="", lat=46.4983, lon=
         "go", "pn", "ud",
         "bo", "fe", "fc", "mo", "pr", "pc", "ra", "re", "rn"
     }
-    if any(_contiene_parola(testo, k) for k in prov_z1) or (sigle_parentesi & sigle_z1):
+    if any(k in testo for k in prov_z1) or (tokens & sigle_z1) or (sigle_parentesi & sigle_z1):
         return 1, TABELLA_3_3_I_VENTO[1]
 
     # Fallback geografico da latitudine / longitudine
@@ -1256,19 +1249,13 @@ def calcola_pressione_vento_ntc2018(
         zona_id, z_info = determina_zona_vento_ntc2018(comune=comune, luogo_rilevato=luogo_rilevato, lat=lat, lon=lon)
     vb0 = z_info["vb0"]
     a0 = z_info["a0"]
-    ka = z_info["ks"]  # coefficiente ks NTC 2018 (chiave "ka" mantenuta in output per compatibilità)
+    ka = z_info["ka"]
 
     a_s = max(0.0, float(quota_slm))
-    avviso_quota = ""
     if a_s <= a0:
         ca = 1.0
-    elif a_s <= 1500.0:
-        ca = 1.0 + ka * (a_s / a0 - 1.0)
     else:
-        # NTC 2018 § 3.3.1: oltre 1500 m servono dati locali documentati.
-        # Si estrapola la formula (cautelativo) e si segnala l'avviso.
-        ca = 1.0 + ka * (a_s / a0 - 1.0)
-        avviso_quota = "ATTENZIONE: quota > 1500 m s.l.m. — vb da giustificare con dati locali (NTC 2018 § 3.3.1)"
+        ca = 1.0 + ka * ((a_s - a0) / 1000.0)
 
     vb = vb0 * ca * float(cr)
     rho = 1.25  # kg/m³ (NTC 2018 § 3.3.6)
@@ -1312,7 +1299,6 @@ def calcola_pressione_vento_ntc2018(
         "ce": round(ce, 3),
         "qp": round(qp_kpa, 2),
         "qp_exact": round(qp_kpa, 3),
-        "avviso_quota": avviso_quota,
     }
 
 
@@ -1602,89 +1588,47 @@ def esegui_calcolo_deterministico(dati_geo):
         mu_neve = max(mu1_base, min(4.0, peso_vol_neve * h_ostacolo / qsk)) if qsk > 0 else mu1_base
 
     q_s_eff = mu_neve * qsk
-    # Neve asimmetrica NTC 2018 § 3.4.5: su una falda mu_1 e sull'altra 0.5 * mu_1
-    q_s_asym = max(q_s_eff, 0.5 * mu1_base * qsk)
-    q_s_eff = max(q_s_eff, 0.5 * q_s_asym)
 
-    classe_servizio = dati_geo.get('classe_servizio', 'Classe 2 (Umidità < 85%)')
-    k_mod_eff = 0.65 if "Classe 3" in classe_servizio else 0.80
-    gamma_m_legno = 1.45
-    f_md_arc = (24.0 * k_mod_eff) / gamma_m_legno
-    f_md_trave = ((24.0 * k_mod_eff) / gamma_m_legno) * 1000.0  # kPa = kN/m²
-    E_legno_val = 950.0 if "Classe 3" in classe_servizio else 1150.0  # daN/cm² (x10 -> MPa)
-
-    # Peso proprio g1 dipendente da isolante/spessore e struttura (NTC 2018 Tab. 3.1.I)
-    g1 = 0.12
-    if "PIR" in tipo_cop:
-        g1 = 0.14 + (0.02 if any(k in spessore_cop for k in ("100", "120")) else 0.0)
-    elif "Lana" in tipo_cop:
-        g1 = 0.22 + (0.04 if any(k in spessore_cop for k in ("150", "170")) else 0.0)
-    if categoria_struttura == "Capriate":
-        g1 += 0.04
-    elif categoria_struttura == "Travi Reticolari":
-        g1 += 0.05
-
-    g2 = 0.25
-    if "Presente" in dati_geo.get('impianto_fv_desc', ''):
-        g2 += 0.20
-    g2 += float(dati_geo.get('carico_aggiuntivo', 0.0))
-
-    # Coefficienti di pressione netta vento c_pe - c_pi (NTC 2018 § 3.3.7) e combinazioni SLU (§ 2.5.3)
-    c_pe_net_down = 0.80 + 0.40   # pressione esterna + depressione interna (1.20)
-    c_pe_net_uplift = 1.20 + 0.30 # depressione esterna + sovrapressione interna (1.50)
-    psi0_neve_cap = 0.70 if altitudine_stimata > 1000.0 else 0.50
-
-    q_slu_neve_dom = 1.3 * g1 + 1.5 * g2 + 1.5 * q_s_eff + 1.5 * 0.60 * (c_pe_net_down * pressione_vento)
-    q_slu_vento_dom = 1.3 * g1 + 1.5 * g2 + 1.5 * (c_pe_net_down * pressione_vento) + 1.5 * psi0_neve_cap * q_s_eff
-    q_tot_copertura_mq = max(q_slu_neve_dom, q_slu_vento_dom)
-    q_uplift_net_mq = max(0.0, 1.5 * c_pe_net_uplift * pressione_vento - 1.0 * g1)
-
-    luce_arc_gov = float(dati_geo.get('luce_arcarecci_gov', interasse))
-    if luce_arc_gov <= 0.0:
-        luce_arc_gov = interasse
+    g1, g2 = 0.15, 0.25
+    if "Presente" in dati_geo.get('impianto_fv_desc', ''): g2 += 0.20
+    g2 += dati_geo.get('carico_aggiuntivo', 0.0)
+    q_tot_copertura_mq = (1.3 * g1 + 1.5 * g2 + 1.5 * q_s_eff)
     q_arc = q_tot_copertura_mq * passo_arcarecci
-    q_arc_sle = (g1 + g2 + 0.5 * q_s_eff) * passo_arcarecci
-
+    
     if "In luce" in pos_arcarecci:
-        M_ed_arc = (q_arc * luce_arc_gov**2) / 8.0
+        M_ed_arc = (q_arc * interasse**2) / 8
     else:
-        M_ed_arc = (q_arc * luce_arc_gov**2) / 10.0
-    limite_freccia_arc_cm = (luce_arc_gov * 100.0) / 250.0
+        M_ed_arc = (q_arc * interasse**2) / 10
 
-    W_req_arc = (M_ed_arc * 100.0) / 27.5
+    W_req_arc = (M_ed_arc * 100) / 27.5
     if W_req_arc < 30: sez_arc = "Tubolare 100x50x3"
     elif W_req_arc < 55: sez_arc = "Tubolare 120x60x4"
     elif W_req_arc < 85: sez_arc = "Tubolare 150x75x4 / IPE 140"
     else: sez_arc = "IPE 180"
 
-    W_req_arc_legno = (M_ed_arc * 100.0) / f_md_arc
-    h_arc_legno = max(16, int((6.0 * W_req_arc_legno / 10.0) ** 0.5))
+    classe_servizio = dati_geo.get('classe_servizio', 'Classe 2 (Umidità < 85%)')
+    f_md_arc = 11.27 if "Classe 3" in classe_servizio else 14.5
+    f_md_trave = 11270.0 if "Classe 3" in classe_servizio else 14500.0
+    E_legno_val = 950 if "Classe 3" in classe_servizio else 1150
+
+    W_req_arc_legno = (M_ed_arc * 100) / f_md_arc
+    h_arc_legno = max(16, int((6 * W_req_arc_legno / 10.0) ** 0.5))
     h_arc_legno = ((h_arc_legno + 3) // 4) * 4
-    while True:
-        I_arc_l_cm4 = (10.0 * (h_arc_legno ** 3)) / 12.0
-        w_arc_l_cm = ((5.0 * (q_arc_sle / 100.0) * (luce_arc_gov * 100.0)**4) / (384.0 * (E_legno_val * 10.0) * I_arc_l_cm4))
-        if w_arc_l_cm <= limite_freccia_arc_cm or h_arc_legno >= 48:
-            break
-        h_arc_legno += 4
     sez_arc_legno = f"GL24h 10x{h_arc_legno} cm"
 
     # --- CALCOLO TRAVI PRINCIPALI INTERNE ---
     q_ed_portale = interasse * q_tot_copertura_mq
     luce_campata = luce_totale / (num_appoggi - 1) if num_appoggi >= 3 else luce_totale
-
-    if num_appoggi == 3:
-        # Trave continua a 2 campate: momento negativo su appoggio centrale q*L^2/8 e reazione centrale 1.25*q*L
-        m_ed = (q_ed_portale * (luce_campata ** 2)) / 8.0
-        v_ed = 0.625 * q_ed_portale * luce_campata
-    elif num_appoggi >= 4:
-        m_ed = (q_ed_portale * (luce_campata ** 2)) / 9.0
-        v_ed = 0.60 * q_ed_portale * luce_campata
+    
+    if num_appoggi >= 3:
+        m_ed = (q_ed_portale * (luce_campata ** 2)) / 10.0 
+        v_ed = (q_ed_portale * luce_campata) / 2.0        
     else:
         m_ed = (q_ed_portale * (luce_campata ** 2)) / 8.0
-        v_ed = 0.50 * q_ed_portale * luce_campata
+        v_ed = (q_ed_portale * luce_campata) / 2.0
 
     H_truss = h_colmo - h_gronda
-    if H_truss < 0.5: H_truss = luce_totale / 10.0
+    if H_truss < 0.5: H_truss = luce_totale / 10.0 
     N_max_truss = m_ed / H_truss
 
     classe_fuoco = dati_geo.get('classe_fuoco', 'R 60')
@@ -1692,52 +1636,30 @@ def esegui_calcolo_deterministico(dati_geo):
     if "R 60" in classe_fuoco: fuoco_add = 2
     elif "R 90" in classe_fuoco: fuoco_add = 4
     elif "R 120" in classe_fuoco: fuoco_add = 6
-    fuoco_mm_truss = fuoco_add * 10.0  # maggiorazione sezione in mm per resistenza al fuoco
 
     # --- CALCOLO TRAVI DI TESTATA ---
+    # Area di influenza dimezzata
     q_ed_testata = (interasse / 2.0) * q_tot_copertura_mq
-    passo_max_montanti = 6.0
+    passo_max_montanti = 6.0 
     num_sottocampate_timpano = max(1, int(np.ceil(luce_campata / passo_max_montanti)))
     passo_montanti_timpano = luce_campata / num_sottocampate_timpano if num_sottocampate_timpano > 0 else luce_campata
+    
+    # Momento flettente della testata considerando gli appoggi sui montanti
     m_ed_testata = (q_ed_testata * passo_montanti_timpano ** 2) / 8.0
 
-    def _chi_instabilita_legno(snellezza_rel):
-        beta_c = 0.20
-        lam = max(0.0, float(snellezza_rel))
-        if lam <= 0.30:
-            return 1.0
-        k_val = 0.50 * (1.0 + beta_c * (lam - 0.30) + lam ** 2)
-        chi_val = 1.0 / (k_val + math.sqrt(max(1e-6, k_val ** 2 - lam ** 2)))
-        return min(1.0, max(0.15, chi_val))
-
     if categoria_struttura == "Capriate":
-        L_catena = luce_totale
-        L_puntone = math.sqrt((luce_totale/2)**2 + H_truss**2)
-        L_monaco = H_truss
-        L_saettone = math.sqrt((luce_totale/4)**2 + (H_truss/2)**2)
-        n_punt_ed = N_max_truss * (L_puntone / max(0.5, luce_totale / 2.0))
-        f_c0d = (21.0 * k_mod_eff) / gamma_m_legno
-        b_punt = 20 + (fuoco_add * 2 if "R 0" not in classe_fuoco else 0)
-        h_punt = 24 + (fuoco_add * 2 if "R 0" not in classe_fuoco else 0)
-        while True:
-            area_m2 = (b_punt / 100.0) * (h_punt / 100.0)
-            i_min_m = min(b_punt, h_punt) / (100.0 * math.sqrt(12.0))
-            snell_rel = ((0.85 * L_puntone) / max(1e-4, i_min_m)) / math.pi * math.sqrt(max(1e-6, f_c0d / (E_legno_val * 10.0)))
-            chi_p = _chi_instabilita_legno(snell_rel)
-            n_rd_kn = chi_p * f_c0d * 1000.0 * area_m2
-            if n_rd_kn >= n_punt_ed or h_punt >= 44:
-                break
-            b_punt += 2
-            h_punt += 4
-
-        sez_catena_L = f"{b_punt}x{h_punt} cm (GL24h, fuoco +{fuoco_mm_truss:.0f}mm)"
-        sez_punt_L = f"{b_punt}x{h_punt} cm (GL24h, χ={chi_p:.2f})"
-        sez_mon_L = f"{max(18, b_punt - 2)}x{max(18, b_punt - 2)} cm (GL24h)"
-        sez_saet_L = f"{max(16, b_punt - 4)}x{max(16, b_punt - 4)} cm (GL24h)"
+        if N_max_truss < 150: sez_catena_L, sez_punt_L, sez_mon_L, sez_saet_L = "20x24 cm", "20x24 cm", "20x20 cm", "16x16 cm"
+        elif N_max_truss < 300: sez_catena_L, sez_punt_L, sez_mon_L, sez_saet_L = "24x28 cm", "24x28 cm", "24x24 cm", "20x20 cm"
+        else: sez_catena_L, sez_punt_L, sez_mon_L, sez_saet_L = "24x32 cm", "24x32 cm", "24x24 cm", "20x20 cm"
 
         if N_max_truss < 150: sez_catena_A, sez_punt_A, sez_mon_A, sez_saet_A = "Tubolare 100x100x4", "Tubolare 100x100x4", "Tubolare 80x80x3", "Tubolare 80x80x3"
         elif N_max_truss < 300: sez_catena_A, sez_punt_A, sez_mon_A, sez_saet_A = "Tubolare 120x120x5", "Tubolare 120x120x5", "Tubolare 100x100x4", "Tubolare 80x80x4"
         else: sez_catena_A, sez_punt_A, sez_mon_A, sez_saet_A = "Tubolare 150x150x6", "Tubolare 150x150x6", "Tubolare 120x120x5", "Tubolare 100x100x5"
+
+        L_catena = luce_totale
+        L_puntone = math.sqrt((luce_totale/2)**2 + H_truss**2)
+        L_monaco = H_truss
+        L_saettone = math.sqrt((luce_totale/4)**2 + (H_truss/2)**2)
 
         def build_capriata_desc(s_cat, s_punt, s_mon, s_saet):
             dett = f"• Catena Inferiore: Sez. {s_cat}\n"
@@ -1751,12 +1673,22 @@ def esegui_calcolo_deterministico(dati_geo):
         travi_legno_out = build_capriata_desc(sez_catena_L, sez_punt_L, sez_mon_L, sez_saet_L)
         travi_acciaio_out = build_capriata_desc(sez_catena_A, sez_punt_A, sez_mon_A, sez_saet_A)
         travi_cap_out = "N.D."
-        travi_testata_legno_out = "Capriata di testata (sezione ridotta -15%, verificata SLU/SLE/fuoco)"
+        
+        # Testate per capriate (spesso capriata intera o ridotta, usiamo capriata analoga ma più snella)
+        travi_testata_legno_out = "Capriata di testata (sezione ridotta -15%)"
         travi_testata_acciaio_out = "Capriata di testata (sezione ridotta -15%)"
 
     elif categoria_struttura == "Travi Reticolari":
+        if N_max_truss < 250: sez_corr_A, sez_diag_A = "Tubolare 120x120x5", "Tubolare 80x80x4"
+        elif N_max_truss < 500: sez_corr_A, sez_diag_A = "Tubolare 150x150x6", "Tubolare 100x100x5"
+        else: sez_corr_A, sez_diag_A = "Tubolare 200x200x8", "Tubolare 120x120x6"
+
+        if N_max_truss < 250: sez_corr_L, sez_diag_L = "GL24h 20x24 cm", "GL24h 16x16 cm"
+        elif N_max_truss < 500: sez_corr_L, sez_diag_L = "GL24h 24x32 cm", "GL24h 20x20 cm"
+        else: sez_corr_L, sez_diag_L = "GL24h 24x40 cm", "GL24h 24x24 cm"
+
         num_campi = max(4, int(luce_totale / 3.0))
-        if num_campi % 2 != 0: num_campi += 1
+        if num_campi % 2 != 0: num_campi += 1 
         L_campo = luce_totale / num_campi
         L_corr_inf = luce_totale
         L_corr_sup = 2 * math.sqrt((luce_totale/2)**2 + H_truss**2)
@@ -1765,26 +1697,6 @@ def esegui_calcolo_deterministico(dati_geo):
         num_diag = num_campi * 2 if tipo_travatura == "Travatura Long" else num_campi
         if tipo_travatura == "Travatura Vierendeel": num_diag = 0
         num_montanti = num_campi - 1
-
-        f_c0d = (21.0 * k_mod_eff) / gamma_m_legno
-        b_corr_l = 20 + (fuoco_add * 2 if "R 0" not in classe_fuoco else 0)
-        h_corr_l = 28 + (fuoco_add * 2 if "R 0" not in classe_fuoco else 0)
-        while True:
-            area_c = (b_corr_l / 100.0) * (h_corr_l / 100.0)
-            i_min_c = min(b_corr_l, h_corr_l) / (100.0 * math.sqrt(12.0))
-            snell_c = ((0.85 * L_campo) / max(1e-4, i_min_c)) / math.pi * math.sqrt(max(1e-6, f_c0d / (E_legno_val * 10.0)))
-            chi_c = _chi_instabilita_legno(snell_c)
-            if (chi_c * f_c0d * 1000.0 * area_c) >= N_max_truss or h_corr_l >= 48:
-                break
-            b_corr_l += 2
-            h_corr_l += 4
-
-        sez_corr_L = f"GL24h {b_corr_l}x{h_corr_l} cm (χ={chi_c:.2f}, fuoco +{fuoco_mm_truss:.0f}mm)"
-        sez_diag_L = f"GL24h {max(16, b_corr_l - 4)}x{max(16, b_corr_l - 4)} cm"
-
-        if N_max_truss < 250: sez_corr_A, sez_diag_A = "Tubolare 120x120x5", "Tubolare 80x80x4"
-        elif N_max_truss < 500: sez_corr_A, sez_diag_A = "Tubolare 150x150x6", "Tubolare 100x100x5"
-        else: sez_corr_A, sez_diag_A = "Tubolare 200x200x8", "Tubolare 120x120x6"
 
         def build_reticolare_desc(s_corr, s_diag):
             dett = f"• Correnti: Sez. {s_corr}\n"
@@ -1797,39 +1709,33 @@ def esegui_calcolo_deterministico(dati_geo):
         travi_legno_out = build_reticolare_desc(sez_corr_L, sez_diag_L)
         travi_acciaio_out = build_reticolare_desc(sez_corr_A, sez_diag_A)
         travi_cap_out = "N.D."
-        travi_testata_legno_out = "Reticolare di testata (sezione ridotta -15%, verificata SLU/SLE/fuoco)"
+        
+        travi_testata_legno_out = "Reticolare di testata (sezione ridotta -15%)"
         travi_testata_acciaio_out = "Reticolare di testata (sezione ridotta -15%)"
 
     else:
+        # Dimensionamento Principali
         b_legno_cm = 20 + (fuoco_add * 2 if "R 0" not in classe_fuoco else 0)
-        w_req_cm3 = (m_ed * 1e6) / f_md_trave
+        w_req_cm3 = (m_ed * 1e6) / f_md_trave  
         h_legno_cm = int((6 * w_req_cm3 / b_legno_cm) ** 0.5)
-        h_legno_cm = max(44, ((h_legno_cm + 3) // 4) * 4)
+        h_legno_cm = max(44, ((h_legno_cm + 3) // 4) * 4) 
         if "R 0" not in classe_fuoco:
             h_legno_cm += fuoco_add * 2
 
-        q_trave_sle = interasse * (g1 + g2 + 0.5 * q_s_eff)
-        limite_freccia_trave_cm = (luce_campata * 100.0) / 250.0
-        while True:
-            I_tr_cm4 = (b_legno_cm * (h_legno_cm ** 3)) / 12.0
-            w_tr_sle_cm = ((5.0 * (q_trave_sle / 100.0) * (luce_campata * 100.0)**4) / (384.0 * (E_legno_val * 10.0) * I_tr_cm4))
-            if w_tr_sle_cm <= limite_freccia_trave_cm or h_legno_cm >= 180:
-                break
-            h_legno_cm += 4
-
-        w_el_req_cm3 = (m_ed * 100.0) / 33.8
+        w_el_req_cm3 = (m_ed * 100.0) / 33.8 
         if w_el_req_cm3 > 3500: profilo_acciaio = "IPE 600 / HEB 500"
         elif w_el_req_cm3 > 2000: profilo_acciaio = "IPE 500 / HEA 400"
         elif w_el_req_cm3 > 1000: profilo_acciaio = "IPE 400 / HEA 300"
         else: profilo_acciaio = "IPE 330 / HEA 240"
-
+        
         h_cap_cm = max(80, ((int(h_legno_cm * 1.2) + 4) // 5) * 5)
         profilo_cap = f"Trave a T rovescia precompressa altezza {h_cap_cm} cm"
 
-        travi_legno_out = f"Base {b_legno_cm} cm x Altezza {h_legno_cm} cm (GL24h, SLE ≤ L/250)"
+        travi_legno_out = f"Base {b_legno_cm} cm x Altezza {h_legno_cm} cm (GL24h)"
         travi_acciaio_out = f"Profilo {profilo_acciaio} S355JR"
         travi_cap_out = profilo_cap
-
+        
+        # Dimensionamento Testata
         w_req_testata_cm3 = (m_ed_testata * 1e6) / f_md_trave
         b_testata_legno = 16 + (fuoco_add * 2 if "R 0" not in classe_fuoco else 0)
         h_testata_legno = int((6 * w_req_testata_cm3 / b_testata_legno) ** 0.5)
@@ -1845,44 +1751,21 @@ def esegui_calcolo_deterministico(dati_geo):
         else: profilo_testata_acc = "IPE 160"
         travi_testata_acciaio_out = f"Profilo {profilo_testata_acc} S355JR"
 
-    gamma_q_vento = 1.50
-    c_pe_net_parete = 1.15
-    q_w_slu = gamma_q_vento * c_pe_net_parete * pressione_vento * interasse
-    q_w_sle = pressione_vento * interasse
-    M_base_vento = (q_w_slu * (h_gronda ** 2)) / 2.0
-
-    T1_trasv = max(0.20, 0.05 * (h_colmo ** 0.75))
-    tc_star_v = max(0.15, float(ntc_rec.get("T_C_star", 0.30)))
-    f0_v = float(ntc_rec.get("F_0", 2.45))
-    ag_v = float(ntc_rec.get("a_g", 0.08))
-    q_fatt_sism = 2.0
-    if T1_trasv <= tc_star_v:
-        sd_over_g = ag_v * f0_v / q_fatt_sism
-    else:
-        sd_over_g = max(0.20 * ag_v, (ag_v * f0_v * (tc_star_v / T1_trasv)) / q_fatt_sism)
-
-    psi2_neve_sism = 0.20 if altitudine_stimata > 1000.0 else 0.00
-    W_telaio_kn = (g1 + g2 + psi2_neve_sism * q_s_eff) * luce_totale * interasse + 0.15 * (2.0 * h_gronda * interasse)
-    V_sism_trasv_tot = sd_over_g * W_telaio_kn
-    H_sism_pilastro = V_sism_trasv_tot / max(2, num_appoggi)
-    M_base_sisma = H_sism_pilastro * h_gronda
-    M_base_gov = max(M_base_vento, M_base_sisma)
-
-    E_legno = E_legno_val
-    limite_spostamento_cm = (h_gronda * 100) / 150
-
+    q_w = pressione_vento * interasse
+    M_base_vento = (q_w * h_gronda**2) / 2
+    E_legno = E_legno_val 
+    limite_spostamento_cm = (h_gronda * 100) / 150 
+    
     b_pil_perim_cm = 20 + (fuoco_add * 2 if "R 0" not in classe_fuoco else 0)
     h_pil_perim_cm = 32 + (fuoco_add * 2 if "R 0" not in classe_fuoco else 0)
     while True:
         I_pil = (b_pil_perim_cm * h_pil_perim_cm**3) / 12
         W_pil = (b_pil_perim_cm * h_pil_perim_cm**2) / 6
-        sigma_m = (M_base_gov * 100.0) / W_pil
-        delta_somm = (q_w_sle / 100.0 * (h_gronda * 100.0)**4) / (8.0 * (E_legno * 10.0) * I_pil)
-        if sigma_m <= f_md_arc and delta_somm <= limite_spostamento_cm:
-            break
+        sigma_m = (M_base_vento * 100) / W_pil 
+        delta_somm = (q_w / 100 * (h_gronda * 100)**4) / (8 * E_legno * I_pil)
+        if sigma_m < 1.45 and delta_somm < limite_spostamento_cm: break
         h_pil_perim_cm += 4
-        if h_pil_perim_cm > 160:
-            break
+        if h_pil_perim_cm > 140: break
 
     h_rif_legno = h_legno_cm if 'h_legno_cm' in locals() else 80
     h_pil_interm_cm = max(32, ((int(h_rif_legno * 0.50) + 3) // 4) * 4)
@@ -1937,8 +1820,7 @@ def esegui_calcolo_deterministico(dati_geo):
                 ml_per_montante_timpano.append(round(h_m, 2))
     ml_tot_timpani_entrambe = ml_tot_montanti_timpano * 2
 
-    luci_geo_in = dati_geo.get('luci_campate', None)
-    num_campate_totali = len(luci_geo_in) if isinstance(luci_geo_in, (list, tuple)) and len(luci_geo_in) > 0 else max(1, int(round(lunghezza_edificio / interasse)))
+    num_campate_totali = max(1, int(round(lunghezza_edificio / interasse)))
     num_sottocampate_long = max(1, int(np.ceil(interasse / passo_max_montanti)))
     num_montanti_per_campata_long = num_sottocampate_long - 1
     passo_montanti_long = interasse / num_sottocampate_long if num_sottocampate_long > 0 else 0
@@ -2086,8 +1968,7 @@ def calcola_distinta_elementi(dati):
     i_arcarecci = dati.get('passo_arcarecci_calc', 1.5)
     tipo_copertura = dati.get('tipo_copertura', 'Bi-falda')
 
-    luci_c_in = dati.get('luci_campate', None)
-    num_campate = len(luci_c_in) if isinstance(luci_c_in, (list, tuple)) and len(luci_c_in) > 0 else (max(1, int(round(L / i_portali))) if i_portali > 0 else 1)
+    num_campate = max(1, int(round(L / i_portali))) if i_portali > 0 else 1
     num_telai = num_campate + 1
     num_pilastri_totali = num_telai * n_appoggi
     num_pilastri_perimetrali = num_telai * 2
@@ -4472,8 +4353,7 @@ def esegui_calcolo_carport(dati):
         elif M_arc < 10: sez_arc = "Profilo a Z pressopiegato 150x2.5 mm"
         else: sez_arc = "Profilo a Z pressopiegato 200x3.0 mm"
     else: 
-        f_md_cp_legno = 1.076 if ("GL" in tipo or "Lamellare" in tipo) else 1.45
-        w_req = (M_arc * 100) / f_md_cp_legno
+        w_req = (M_arc * 100) / 1.45
         h_req = math.sqrt((6*w_req)/10.0)
         h_arc = max(16, math.ceil(h_req/4)*4)
         sez_arc = f"Legno Lamellare GL24h 10x{int(h_arc)} cm"
@@ -4535,7 +4415,7 @@ def esegui_calcolo_carport(dati):
         elif w_req_tr < 1500: sez_trave = "IPE 500 / HEA 360"
         else: sez_trave = "IPE 600 / HEB 400"
     else:
-        w_req_tr = (M_trave * 100) / f_md_cp_legno
+        w_req_tr = (M_trave * 100) / 1.45
         b_tr = 20
         h_req_tr = math.sqrt((6*w_req_tr)/b_tr)
         h_tr = max(24, math.ceil(h_req_tr/4)*4)
@@ -5270,7 +5150,115 @@ def genera_word_platform_frame(dpf):
     buf.seek(0)
     return buf
 
-# Nota: calcola_qsk_ntc_da_comune_e_quota() rimossa perché duplicata e non utilizzata; il calcolo deterministico unificato NTC 2018 è svolto da estrai_parametri_ntc_da_comune().
+def calcola_qsk_ntc_da_comune_e_quota(comune, quota_slm, luogo_rilevato="", qsk_fallback=1.50):
+    """
+    Calcola il carico neve al suolo q_sk [kN/m²] secondo NTC 2018 § 3.4.2
+    in funzione della Zona Neve (dedotta dal Comune/Provincia) e della quota altimetrica manuale [m].
+    """
+    testo = f" {comune} {luogo_rilevato} ".lower()
+    testo = re.sub(r"[,;/\-]", " ", testo)
+
+    prov_zona_1_alpina = [
+        "aosta", "valle d'aosta", "belluno", "bergamo", "biella", "bolzano", "bozen",
+        "alto adige", "sudtirol", "südtirol", "brescia", "como", "cuneo", "lecco",
+        "pordenone", "sondrio", "torino", "trento", "trentino", "udine",
+        "verbano", "cusio", "ossola", "vercelli", "vicenza",
+        "appiano", "frangarto", "caldar", "merano", "bressanone", "brunico", "vipiteno",
+        "laives", "egna", "ortisei", "selva di val gardena", "corvara", "dobbiaco",
+        "san candido", "silandro", "males", "rovereto", "pergine", "riva del garda",
+        "cles", "cavalese", "predazzo", "moena", "canazei", "madonna di campiglio",
+        "cortina", "feltre", "treviglio", "claut", "tolmezzo", "gemona", "cividale",
+        "bassano del grappa", "schio", "thiene", "asiago", "domodossola", "verbania",
+        "alba", "bra", "mondovi", "saluzzo", "savigliano", "fossano", "ivrea",
+        "pinerolo", "chieri", "moncalieri", "collegno", "rivoli", "susa", "bardonecchia",
+        "sestriere", "courmayeur", "chiavenna", "tirano", "bormio", "livigno",
+        "desenzano", "montichiari", "lumezzane", "darfo", "edolo", "ponte di legno",
+        "cantu", "erba", "merate"
+    ]
+    sigle_1_alpina = ["ao", "bl", "bg", "bi", "bz", "bs", "co", "cn", "lc", "pn", "so", "to", "tn", "ud", "vb", "vc", "vi"]
+
+    prov_zona_1_med = [
+        "alessandria", "ancona", "asti", "bologna", "cremona", "forli", "cesena",
+        "lodi", "milano", "modena", "monza", "brianza", "novara", "parma", "pavia",
+        "pesaro", "urbino", "piacenza", "ravenna", "reggio emilia", "reggio nell'emilia",
+        "rimini", "treviso", "varese",
+        "imola", "casalecchio", "carpi", "sassuolo", "formigine", "castelfranco emilia",
+        "vignola", "mirandola", "faenza", "lugo", "cervia", "riccione", "cattolica",
+        "fidenza", "salsomaggiore", "fiorenzuola", "voghera", "vigevano", "crema",
+        "casalmaggiore", "seregno", "lissone", "desio", "cesano maderno", "sesto san giovanni",
+        "cinisello", "legnano", "rho", "gallarate", "busto arsizio", "saronno",
+        "borgomanero", "arona", "casale monferrato", "tortona", "novi ligure", "acqui terme",
+        "senigallia", "jesi", "fabriano", "osimo", "fano"
+    ]
+    sigle_1_med = ["al", "an", "at", "bo", "cr", "fc", "lo", "mi", "mo", "mb", "no", "pr", "pv", "pu", "pc", "ra", "re", "rn", "tv", "va"]
+
+    prov_zona_2 = [
+        "arezzo", "ascoli piceno", "avellino", "bari", "barletta", "andria", "trani",
+        "benevento", "campobasso", "chieti", "fermo", "ferrara", "firenze", "foggia",
+        "frosinone", "genova", "gorizia", "imperia", "isernia", "l'aquila", "aquila",
+        "la spezia", "lucca", "macerata", "mantova", "massa", "carrara", "padova",
+        "perugia", "pescara", "pistoia", "prato", "rieti", "rovigo", "savona",
+        "teramo", "trieste", "venezia", "verona",
+        "villafranca di verona", "legnago", "san bonifacio", "bussolengo", "peschiera",
+        "mestre", "chioggia", "san dona di piave", "portogruaro", "jesolo",
+        "cittadella", "abano terme", "este", "monselice", "adria", "monfalcone",
+        "cento", "comacchio", "empoli", "scandicci", "sesto fiorentino", "viareggio",
+        "capannori", "montecatini", "foligno", "citta di castello", "spoleto", "gubbio",
+        "civitanova marche", "san benedetto del tronto", "avezzano", "sulmona",
+        "lanciano", "vasto", "termoli", "cassino", "sora", "altamura", "molfetta",
+        "bitonto", "cerignola", "manfredonia", "san severo", "sanremo", "ventimiglia",
+        "albenga", "rapallo", "chiavari", "sarzana"
+    ]
+    sigle_2 = ["ar", "ap", "av", "ba", "bt", "bn", "cb", "ch", "fm", "fe", "fi", "fg", "fr", "ge", "go", "im", "is", "aq", "sp", "lu", "mc", "mn", "ms", "pd", "pg", "pe", "pt", "po", "ri", "ro", "sv", "te", "ts", "ve", "vr"]
+
+    prov_zona_3 = [
+        "agrigento", "brindisi", "cagliari", "caltanissetta", "carbonia", "iglesias",
+        "caserta", "catania", "catanzaro", "cosenza", "crotone", "enna", "grosseto",
+        "latina", "lecce", "livorno", "matera", "medio campidano", "messina", "napoli",
+        "nuoro", "ogliastra", "olbia", "tempio", "oristano", "palermo", "pisa",
+        "potenza", "ragusa", "reggio calabria", "roma", "salerno", "sassari", "siena",
+        "siracusa", "sud sardegna", "taranto", "terni", "trapani", "vibo valentia", "viterbo",
+        "guidonia", "fiumicino", "pomezia", "tivoli", "anzio", "velletri", "civitavecchia",
+        "aprilia", "terracina", "formia", "giugliano", "torre del greco", "pozzuoli",
+        "castellammare", "aversa", "battipaglia", "scafati", "cava de' tirreni",
+        "pontedera", "cascina", "piombino", "follonica", "poggibonsi", "orvieto",
+        "narni", "alghero", "quartu sant'elena", "marsala", "gela", "vittoria",
+        "modica", "bagheria", "acireale", "paterno", "misterbianco", "barcellona pozzo di gotto",
+        "milazzo", "lamezia terme", "rende", "corigliano", "rossano"
+    ]
+    sigle_3 = ["ag", "br", "ca", "cl", "ci", "ce", "ct", "cz", "cs", "kr", "en", "gr", "lt", "le", "li", "mt", "vs", "me", "na", "nu", "og", "ot", "or", "pa", "pi", "pz", "rg", "rc", "rm", "sa", "ss", "si", "sr", "su", "ta", "tr", "tp", "vv", "vt"]
+
+    tokens = set(re.findall(r"[a-zàèéìòù']+", testo))
+    sigle_parentesi = set(re.findall(r"\(([a-z]{2})\)", f" {comune} {luogo_rilevato} ".lower()))
+
+    zona_neve = None
+    if any(k in testo for k in prov_zona_1_alpina) or (tokens & set(sigle_1_alpina)) or (sigle_parentesi & set(sigle_1_alpina)):
+        zona_neve = "Zona I - Alpina"
+    elif any(k in testo for k in prov_zona_1_med) or (tokens & set(sigle_1_med)) or (sigle_parentesi & set(sigle_1_med)):
+        zona_neve = "Zona I - Mediterranea"
+    elif any(k in testo for k in prov_zona_2) or (tokens & set(sigle_2)) or (sigle_parentesi & set(sigle_2)):
+        zona_neve = "Zona II"
+    elif any(k in testo for k in prov_zona_3) or (tokens & set(sigle_3)) or (sigle_parentesi & set(sigle_3)):
+        zona_neve = "Zona III"
+    else:
+        if qsk_fallback >= 1.45:
+            zona_neve = "Zona I - Alpina"
+        elif qsk_fallback >= 0.95:
+            zona_neve = "Zona II"
+        else:
+            zona_neve = "Zona III"
+
+    a_s = max(0.0, float(quota_slm))
+    if zona_neve == "Zona I - Alpina":
+        q_sk = 1.50 if a_s <= 200.0 else 1.39 * (1.0 + (a_s / 728.0) ** 2)
+    elif zona_neve == "Zona I - Mediterranea":
+        q_sk = 1.50 if a_s <= 200.0 else 1.35 * (1.0 + (a_s / 602.0) ** 2)
+    elif zona_neve == "Zona II":
+        q_sk = 1.00 if a_s <= 200.0 else 0.85 * (1.0 + (a_s / 481.0) ** 2)
+    else:
+        q_sk = 0.60 if a_s <= 200.0 else 0.51 * (1.0 + (a_s / 481.0) ** 2)
+
+    return round(q_sk, 2), zona_neve
 
 
 def calcola_posizione_controventi_dettagliata(
@@ -5502,34 +5490,6 @@ def calcola_posizione_controventi(*args, **kwargs):
         res["capacita_singola_campata_kn"],
         criterio_full,
     )
-
-
-def estrai_portanza_da_pdf(file_pdf):
-    """
-    Estrae dalla relazione geotecnica (PDF) un valore di capacità portante in kN/m².
-    Riconosce kN/m², kPa, daN/cm² (x100), kg/cm² (x98.1) e MPa (x1000).
-    Restituisce None se non trova un valore plausibile (10–2000 kN/m²): in quel caso
-    l'App usa il valore generico scelto dall'utente. Il valore va sempre verificato.
-    """
-    try:
-        lettore = PyPDF2.PdfReader(file_pdf)
-        testo = " ".join((pg.extract_text() or "") for pg in lettore.pages)
-    except Exception:
-        return None
-    testo = testo.replace(",", ".")
-    fattori = [
-        (r"kn\s*/\s*m(?:2|²|q)", 1.0), (r"kpa", 1.0),
-        (r"dan\s*/\s*cm(?:2|²|q)", 100.0), (r"kg\s*/\s*cm(?:2|²|q)", 98.1),
-        (r"mpa", 1000.0),
-    ]
-    parole = r"(?:portanza|capacit[aà]\s+portante|q\s*lim|q\s*amm|q_?r|resistenza\s+(?:di\s+progetto|del\s+terreno))"
-    for unita, k in fattori:
-        m = re.search(parole + r"[^0-9]{0,60}?(\d+(?:\.\d+)?)\s*" + unita, testo, re.IGNORECASE)
-        if m:
-            val = float(m.group(1)) * k
-            if 10.0 <= val <= 2000.0:
-                return round(val, 1)
-    return None
 
 
 # --- INIZIO APPLICAZIONE STREAMLIT ---
@@ -6017,7 +5977,7 @@ with tab_principale:
             comune_finale = info_loc_cap["comune"]
             sigla_prov_finale = info_loc_cap["sigla_prov"]
             
-            num_campate_calc = len(luci_campate_cap) if luci_campate_cap else max(1, int(round(lunghezza_edificio_ui / interasse_portali_ui)))
+            num_campate_calc = max(1, int(round(lunghezza_edificio_ui / interasse_portali_ui)))
             impianto_fv_desc = "Presente (20 kg/mq)" if impianto_fv else "Assente"
             altezza_colmo_calc = altezza_colmo_ui
             
@@ -6086,9 +6046,9 @@ with tab_principale:
                     genai.configure(api_key=api_key)
                     try:
                         prompt = (
-                            "Restituisci esclusivamente un oggetto JSON valido con il campo 'note_tecniche' contenente "
-                            "note progettuali esecutive concise e coerenti con le NTC 2018 per la seguente configurazione edilizia "
-                            "(senza ricalcolare parametri numerici che sono gestiti dal motore deterministico): " + dati_config_str
+                            "Restituisci esclusivamente un oggetto JSON valido con parametri strutturali preliminari "
+                            "coerenti con le NTC 2018 (es. carico_neve_kNm2, pressione_vento_kNm2, zona_sismica, "
+                            "note_tecniche) per la seguente configurazione edilizia: " + dati_config_str
                         )
                         gen_cfg = {"response_mime_type": "application/json", "temperature": 0.0}
                         with st.spinner('Elaborazione con IA...'):
@@ -6107,9 +6067,7 @@ with tab_principale:
                             if testo_risposta.startswith("```json"): testo_risposta = testo_risposta[7:]
                             if testo_risposta.startswith("```"): testo_risposta = testo_risposta[3:]
                             if testo_risposta.endswith("```"): testo_risposta = testo_risposta[:-3]
-                            _ia = json.loads(testo_risposta.strip())
-                            # Affidabilità: dall'IA si accettano SOLO note descrittive, mai parametri di calcolo
-                            dati = {"note_tecniche": str(_ia.get("note_tecniche", ""))[:2000]} if isinstance(_ia, dict) else {}
+                            dati = json.loads(testo_risposta.strip())
                             dati.update(dati_base)
                             risultati_strutturali = esegui_calcolo_deterministico(dati)
                             dati.update(risultati_strutturali)
@@ -6509,8 +6467,8 @@ with tab_xlam:
         f"📘 **{info_cat_xlam['note']}** | Carico tabellare $q_k$ = **{info_cat_xlam['qk']:.2f} kN/m²** | "
         f"Carico concentrato $Q_k$ = **{info_cat_xlam['Qk_conc']:.2f} kN** | "
         f"Carico orizzontale $H_k$ = **{info_cat_xlam['Hk_lin']:.2f} kN/m** | "
-        f"Coeff. combinazione (Tab. 2.5.I): $\\psi_0 = {info_cat_xlam['psi0']:.2f}$, "
-        f"$\\psi_1 = {info_cat_xlam['psi1']:.2f}$, $\\psi_2 = {info_cat_xlam['psi2']:.2f}$"
+        f"Coeff. combinazione (Tab. 2.5.I): $\psi_0 = {info_cat_xlam['psi0']:.2f}$, "
+        f"$\psi_1 = {info_cat_xlam['psi1']:.2f}$, $\psi_2 = {info_cat_xlam['psi2']:.2f}$"
     )
     if abs(float(q_k_xlam) - float(info_cat_xlam["qk"])) > 1e-3 and info_cat_xlam["codice"] != "Personalizzato":
         st.info(f"ℹ️ Valore manuale $q_k$ = **{q_k_xlam:.2f} kN/m²** applicato (valore tabellare {info_cat_xlam['codice']}: {info_cat_xlam['qk']:.2f} kN/m²).")
@@ -6571,7 +6529,7 @@ with tab_xlam:
                 carico_neve_finale = mu_xlam_calc * neve_base_xlam
             else:
                 mu_xlam_calc = 0.8
-                carico_neve_finale = mu_xlam_calc * neve_base_xlam
+                carico_neve_finale = neve_base_xlam
         
         st.success(f"📍 Località rilevata: {luogo_str_xlam}  \n🌍 Azione Sismica: **{zona_sismica_xlam}** | 💨 Vento: **{zona_vento_xlam} ({press_vento_str_xlam})**")
             
@@ -6579,7 +6537,7 @@ with tab_xlam:
         G_90 = 50.0
         f_mk = 24.0
         f_rk = 1.10
-        gamma_m = 1.45  # NTC 2018 Tab. 4.4.III — lamellare/XLAM
+        gamma_m = 1.25
         k_mod = 0.80
         f_md = f_mk * k_mod / gamma_m
         f_rd = f_rk * k_mod / gamma_m
@@ -6642,12 +6600,7 @@ with tab_xlam:
             
             sigma_m = M_ed / W_eff if W_eff > 0 else 999.0
             tau_r_d = ((V_ed_kN * 1000.0) * S_r) / (I_eff * 1000.0) if I_eff > 0 else 999.0
-            sp_tot_mm = max(1.0, float(pannello.get("spessore", 100)))
-            tau_plane_d = (1.5 * V_ed_kN * 1000.0) / (1000.0 * sp_tot_mm)
-            f_vd_xlam = (2.5 * k_mod) / gamma_m
-            sigma_c90_d = (V_ed_kN * 1000.0) / (1000.0 * 120.0)
-            f_c90d_xlam = (2.5 * k_mod * 1.25) / gamma_m
-            check_slu = (sigma_m <= f_md) and (tau_r_d <= f_rd) and (tau_plane_d <= f_vd_xlam) and (sigma_c90_d <= f_c90d_xlam)
+            check_slu = (sigma_m <= f_md) and (tau_r_d <= f_rd)
             
             # Frecce SLE (campata centrale ed estremità sbalzi) — carichi in kN/m = N/mm
             q_G = peso_proprio_g1 + g2_totale
@@ -6951,8 +6904,8 @@ with tab_pf:
         f"📘 **{info_cat_pf['note']}** | Carico tabellare $q_k$ = **{info_cat_pf['qk']:.2f} kN/m²** | "
         f"Carico concentrato $Q_k$ = **{info_cat_pf['Qk_conc']:.2f} kN** | "
         f"Carico orizzontale $H_k$ = **{info_cat_pf['Hk_lin']:.2f} kN/m** | "
-        f"Coeff. combinazione (Tab. 2.5.I): $\\psi_0 = {info_cat_pf['psi0']:.2f}$, "
-        f"$\\psi_1 = {info_cat_pf['psi1']:.2f}$, $\\psi_2 = {info_cat_pf['psi2']:.2f}$"
+        f"Coeff. combinazione (Tab. 2.5.I): $\psi_0 = {info_cat_pf['psi0']:.2f}$, "
+        f"$\psi_1 = {info_cat_pf['psi1']:.2f}$, $\psi_2 = {info_cat_pf['psi2']:.2f}$"
     )
     if abs(float(q_k_pf) - float(info_cat_pf["qk"])) > 1e-3 and info_cat_pf["codice"] != "Personalizzato":
         st.info(f"ℹ️ Valore manuale $q_k$ = **{q_k_pf:.2f} kN/m²** applicato (valore tabellare {info_cat_pf['codice']}: {info_cat_pf['qk']:.2f} kN/m²).")
@@ -7013,7 +6966,7 @@ with tab_pf:
                 carico_neve_finale_pf = mu_pf_calc * neve_base_pf
             else:
                 mu_pf_calc = 0.8
-                carico_neve_finale_pf = mu_pf_calc * neve_base_pf
+                carico_neve_finale_pf = neve_base_pf
 
         st.success(f"📍 Località rilevata: {luogo_str_pf}  \n🌍 Azione Sismica: **{zona_sismica_pf}** | 💨 Vento: **{zona_vento_pf} ({press_vento_str_pf})**")
 
@@ -7539,10 +7492,9 @@ with tab_travi:
             else:
                 f_mk = float(classe_legno[2:4])
                 E_legno = 11500.0 if classe_legno == "GL24h" else (12600.0 if classe_legno == "GL28h" else (13000.0 if classe_legno == "GL30h" else 13700.0))
-                f_md = (f_mk * 0.8) / 1.45  # gamma_M = 1.45 NTC 2018 Tab. 4.4.III
-                f_vd = (3.5 * 0.8) / 1.45  # f_vk = 3.5 MPa per GLh (EN 14080)
-                psi2_tr = 0.30
-                k_def_eff = 1.0 + psi2_tr * 0.80  # EN 1995-1-1 § 2.2.3
+                f_md = (f_mk * 0.8) / 1.25
+                f_vd = (3.5 * 0.8) / 1.25  # f_vk = 3.5 MPa per GLh (EN 14080)
+                k_def_legno = 1.6          # fattore deformazione viscosa finale (1 + 0.8*0.75)
 
                 sez_trovata = None
                 for b_cm in [14, 16, 20, 24]:
@@ -7551,19 +7503,13 @@ with tab_travi:
                         i_cm4 = (b_cm * (h_cm ** 3)) / 12.0
                         a_cm2 = b_cm * h_cm
 
-                        l_ef_mm = max(1000.0, (max(luci_campate_tr) if luci_campate_tr else 4.0) * 1000.0)
-                        sigma_m_crit = (math.pi * math.sqrt(E_legno * 0.04 * (b_cm * 10.0)**3 * (h_cm * 10.0))) / l_ef_mm
-                        rel_sl_m = math.sqrt(max(0.01, f_mk / max(1e-3, sigma_m_crit)))
-                        k_crit = 1.0 if rel_sl_m <= 0.75 else (1.56 - 0.75 * rel_sl_m if rel_sl_m <= 1.4 else 1.0 / (rel_sl_m ** 2))
-                        k_crit = max(0.35, min(1.0, k_crit))
-
                         sigma_m = (M_ed * 1000.0) / w_cm3
                         tau_v = (1.5 * V_ed * 10.0) / (a_cm2 * 0.67)  # k_cr = 0.67 NTC 2018
                         EI_kNm2 = E_legno * i_cm4 * 1e-5
-                        ratio_camp = (w_EI_camp_sle * k_def_eff) / EI_kNm2
-                        ratio_sb = (w_EI_sbalzo_sle * k_def_eff) / EI_kNm2
+                        ratio_camp = (w_EI_camp_sle * k_def_legno) / EI_kNm2
+                        ratio_sb = (w_EI_sbalzo_sle * k_def_legno) / EI_kNm2
 
-                        if sigma_m <= (f_md * k_crit) and tau_v <= f_vd and ratio_camp <= (1.0 / 250.0) and ratio_sb <= (1.0 / 250.0):
+                        if sigma_m <= f_md and tau_v <= f_vd and ratio_camp <= (1.0 / 250.0) and ratio_sb <= (1.0 / 250.0):
                             sez_trovata = (b_cm, h_cm, sigma_m / f_md, max(ratio_camp, ratio_sb) * 250.0)
                             break
                     if sez_trovata:
@@ -7697,7 +7643,7 @@ with tab_carport:
         neve_effettiva = neve_carport if neve_carport > 0.0 else qsk_cp
         vento_effettivo = vento_carport if vento_carport > 0.0 else pressione_vento_cp_val
 
-        is_marittimo = any(k in luogo_str_cp.lower() for k in ("isola", "sardegna", "pantelleria", "lampedusa", "trieste", "venezia", "genova", "livorno", "napoli", "bari", "rimini", "jesolo", "chioggia", "imperia", "la spezia", "savona", "trapani", "palermo", "catania", "messina", "cagliari", "olbia", "alghero"))
+        is_marittimo = ("isola" in luogo_str_cp.lower() or "sardegna" in luogo_str_cp.lower() or "pantelleria" in luogo_str_cp.lower() or "lampedusa" in luogo_str_cp.lower() or alt_cp < 40.0)
         ciclo_c5 = "Obbligatorio (Classe di corrosività C5 - Ambiente Marino / Industriale Severo)" if is_marittimo else "Standard protettivo zincato a caldo + verniciatura C3/C4"
 
         sigma_terreno_kn = 150.0
